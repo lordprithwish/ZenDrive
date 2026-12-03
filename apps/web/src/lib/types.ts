@@ -344,7 +344,6 @@ export type FileItem = {
   spaceId: string | null
   size: number
   mimeType: string
-  storageKey: string
   thumbnailKey?: string | null
   thumbnailState?: string | null
   // Saved default audio stream index for video files with multiple audio

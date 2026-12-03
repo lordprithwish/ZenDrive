@@ -30,6 +30,10 @@ import { initTelegramBot } from "./lib/telegram.js"
 const app = express()
 
 app.set("trust proxy", 1)
+// Where a file's bytes live is the server's business: no client reads it, and
+// a key in hand was once enough to read or delete a file (space logos). Routes
+// spread whole Prisma rows into res.json, so it's dropped here, once.
+app.set("json replacer", (k: string, v: unknown) => (k === "storageKey" ? undefined : v))
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }))
 
 // The allowlist itself lives in lib/origins (it is also what bounds the

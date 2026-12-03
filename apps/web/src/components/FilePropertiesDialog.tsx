@@ -183,7 +183,6 @@ export function FilePropertiesDialog({
               {file.spaceId && (
                 <Row label="Space ID" value={file.spaceId} mono small />
               )}
-              <Row label="Storage key" value={file.storageKey} mono small />
             </dl>
 
             {/* Tags */}

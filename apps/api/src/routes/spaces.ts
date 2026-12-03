@@ -5,7 +5,9 @@ import path from "node:path"
 import multer from "multer"
 import { nanoid } from "nanoid"
 import type { MemberCan as MemberCanSetting, SpaceRole } from "@prisma/client"
+import mime from "mime-types"
 import { prisma } from "../db/prisma.js"
+import { redis } from "../db/redis.js"
 import { currentUser, denyTempSession, requireAuth } from "../middleware/auth.js"
 import { notify } from "../lib/notify.js"
 import { spaceCan, visibleTo } from "../lib/access.js"
@@ -286,8 +288,19 @@ spacesRouter.post("/logo", logoUpload.single("logo"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "no_file" })
   const key = newStorageKey(req.file.originalname)
   await storage.putFile(key, req.file.path)
+  await redis.set(`${LOGO_GRANT}${key}`, currentUser(req).id, "EX", 24 * 60 * 60)
   res.status(201).json({ logoKey: key })
 })
+
+// A logoKey is a raw storage key, and the space routes read (GET /:id/logo)
+// and delete (on replace) whatever key a space holds. So a space may only take
+// a key this same user just got back from POST /logo — never one lifted from
+// a file listing. Single use: claiming it drops the grant.
+const LOGO_GRANT = "dd:logo:"
+async function claimLogo(userId: string, key: string): Promise<boolean> {
+  const [[, owner]] = await redis.multi().get(`${LOGO_GRANT}${key}`).del(`${LOGO_GRANT}${key}`).exec()
+  return owner === userId
+}
 
 // Serve a space logo. Public so it can render on share pages / public-space
 // sidebars even before the viewer is a member.
@@ -301,6 +314,11 @@ spacesRouter.get("/:id/logo", async (req, res) => {
   if (!result) return res.status(410).json({ error: "gone" })
   // Logos rarely change (rewrites get a new key) — let the browser cache them.
   res.setHeader("Cache-Control", "public, max-age=86400")
+  // The upload filter only trusts the client's mimetype, so the bytes may not
+  // be an image: type from the key's extension, images only, and sandboxed.
+  const type = mime.lookup(s.logoKey)
+  res.setHeader("Content-Type", type && type.startsWith("image/") ? type : "application/octet-stream")
+  res.setHeader("Content-Security-Policy", "sandbox")
   result.stream.pipe(res)
 })
 
@@ -320,6 +338,8 @@ spacesRouter.patch("/:id", async (req, res) => {
   if (!space) return res.status(404).json({ error: "not_found" })
   if (!canManageSpace(space, user))
     return res.status(403).json({ error: "forbidden" })
+  if (body.logoKey && body.logoKey !== space.logoKey && !(await claimLogo(user.id, body.logoKey)))
+    return res.status(400).json({ error: "invalid_logo" })
   const updated = await prisma.space.update({
     where: { id: space.id },
     data: body,
@@ -348,6 +368,8 @@ spacesRouter.post("/", async (req, res) => {
       icon: z.string().max(64).nullable().optional(),
     })
     .parse(req.body)
+  if (body.logoKey && !(await claimLogo(user.id, body.logoKey)))
+    return res.status(400).json({ error: "invalid_logo" })
   const space = await prisma.$transaction(async (tx) => {
     const root = await tx.folder.create({ data: { name: body.name, ownerId: user.id } })
     const s = await tx.space.create({

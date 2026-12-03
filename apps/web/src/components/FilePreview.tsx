@@ -487,7 +487,6 @@ export function FilePreview({
         <Info label="ID" value={<Mono>{file.id}</Mono>} />
         <Info label="Folder" value={<Mono>{file.folderId}</Mono>} />
         {file.spaceId && <Info label="Space" value={<Mono>{file.spaceId}</Mono>} />}
-        <Info label="Key" value={<Mono>{file.storageKey}</Mono>} />
       </Section>
     </div>
   )

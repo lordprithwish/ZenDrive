@@ -71,7 +71,6 @@ const asFile = (e: LocalEntry): FileItem => ({
   ...shared(e),
   folderId: "",
   size: e.size ?? 0,
-  storageKey: "",
   tags: [],
   thumbnailState: "unsupported",
   mimeType: typeOf(e.name),

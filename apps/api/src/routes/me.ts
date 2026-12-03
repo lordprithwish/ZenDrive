@@ -1,6 +1,8 @@
 import { Router } from "express"
 import { z } from "zod"
+import type { UserRole } from "@prisma/client"
 import { prisma } from "../db/prisma.js"
+import { getFileWithAccess } from "../lib/access.js"
 import { currentUser, denyTempSession, requireAuth } from "../middleware/auth.js"
 import { fileCategory, type FileCategory } from "../lib/fileType.js"
 import { buildUserDetail } from "../lib/userDetail.js"
@@ -375,6 +377,16 @@ setInterval(() => {
   void sweepExpiredTrash().catch((e) => console.error("[trash] auto-purge sweep failed", e))
 }, TRASH_SWEEP_INTERVAL_MS).unref()
 
+// Of `ids`, the ones the user may still read. Access rows outlive access — a
+// space left, a member removed, a share revoked — so lists built from them
+// re-check instead of trusting that a row once meant access.
+// ponytail: one access check per file (lists cap at 100); batch it into one
+// query if these endpoints ever show up as slow.
+async function readableIds(user: { id: string; role: UserRole }, ids: string[]) {
+  const got = await Promise.all(ids.map((id) => getFileWithAccess(user.id, id, "read", { role: user.role })))
+  return new Set(got.flatMap((f) => (f ? [f.id] : [])))
+}
+
 meRouter.get("/recent", async (req, res) => {
   const user = currentUser(req)
   const limit = Math.min(parseInt(String(req.query.limit ?? "24"), 10) || 24, 100)
@@ -385,8 +397,9 @@ meRouter.get("/recent", async (req, res) => {
     take: limit,
     include: { file: true },
   })
+  const ok = await readableIds(user, rows.map((r) => r.fileId))
   const files = rows
-    .filter((r) => r.file && !r.file.isTrashed)
+    .filter((r) => r.file && !r.file.isTrashed && ok.has(r.fileId))
     .map((r) => ({
       ...r.file,
       size: Number(r.file.size),
@@ -515,7 +528,8 @@ meRouter.get("/suggestions", async (req, res) => {
   const files = await prisma.file.findMany({
     where: { id: { in: scored.map((s) => s.fileId) }, isTrashed: false },
   })
-  const byId = new Map(files.map((f) => [f.id, f]))
+  const ok = await readableIds(user, files.map((f) => f.id))
+  const byId = new Map(files.filter((f) => ok.has(f.id)).map((f) => [f.id, f]))
   const ordered = scored
     .map((s) => byId.get(s.fileId))
     .filter((f): f is NonNullable<typeof f> => !!f)
@@ -529,8 +543,9 @@ meRouter.post("/access", async (req, res) => {
   const body = z
     .object({ fileId: z.string(), action: z.enum(["view", "download"]).default("view") })
     .parse(req.body)
-  // ensure file exists; access control is handled elsewhere on the actual fetch
-  const file = await prisma.file.findUnique({ where: { id: body.fileId } })
+  // An access row is what puts a file in /recent and /suggestions, so only a
+  // file the user can actually read may get one.
+  const file = await getFileWithAccess(user.id, body.fileId, "read", { role: user.role })
   if (!file) return res.status(404).json({ error: "not_found" })
   await prisma.fileAccess.create({
     data: { userId: user.id, fileId: body.fileId, action: body.action },

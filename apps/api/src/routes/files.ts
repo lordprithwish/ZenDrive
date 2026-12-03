@@ -1,6 +1,8 @@
 import express, { Router } from "express"
 import { z } from "zod"
 import fs from "node:fs"
+import { Transform } from "node:stream"
+import { pipeline } from "node:stream/promises"
 import crypto from "node:crypto"
 import multer from "multer"
 import path from "node:path"
@@ -325,7 +327,11 @@ filesRouter.post(
       return res.status(404).json({ error: "no_session" })
     }
     const chunkIndex = Number(req.body?.chunkIndex)
-    if (!Number.isInteger(chunkIndex) || chunkIndex < 0) {
+    // Only as many chunks as the size declared at init (and quota-checked
+    // there) needs: an open-ended index let one session write chunk after
+    // chunk to scratch disk until it filled, long before /complete's check.
+    const maxChunks = Math.max(1, Math.ceil(s.size / CHUNK_SIZE))
+    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= maxChunks) {
       cleanup()
       return res.status(400).json({ error: "invalid_chunk_index" })
     }
@@ -1065,10 +1071,9 @@ filesRouter.post("/:id/extract", async (req, res) => {
 
   const totalFiles = zip.files.reduce((n, e) => n + (e.type === "File" ? 1 : 0), 0)
 
-  // ponytail: quota gate trusts the zip's declared uncompressedSize instead of
-  // tracking bytes actually written — a crafted zip could under-report to
-  // slip past this. Upgrade path: accumulate real written bytes in the loop
-  // below and abort once they'd exceed quota.
+  // A first check on the zip's declared sizes, which cost nothing to read but
+  // are whatever the archive says. The real limit is the byte count in the
+  // loop below (`budget`), which a lying zip can't talk its way past.
   const totalDeclaredSize = zip.files.reduce(
     (sum, e) => sum + (e.type === "File" ? e.uncompressedSize : 0),
     0
@@ -1119,6 +1124,10 @@ filesRouter.post("/:id/extract", async (req, res) => {
   }
 
   let extracted = 0
+  // Bytes actually written, against what's left of the quota. Counted as they
+  // stream out of the archive, so a zip bomb stops at the quota instead of
+  // filling the disk.
+  let budget = Number(quota - BigInt(used._sum.size ?? BigInt(0)))
   try {
     for (const entry of zip.files) {
       const parts = safeEntrySegments(entry.path)
@@ -1131,13 +1140,21 @@ filesRouter.post("/:id/extract", async (req, res) => {
       const name = parts[parts.length - 1]
       const key = newStorageKey(name)
       const dest = newScratchPath()
-      await new Promise<void>((resolve, reject) => {
-        entry
-          .stream()
-          .pipe(fs.createWriteStream(dest))
-          .on("finish", resolve)
-          .on("error", reject)
-      })
+      try {
+        await pipeline(
+          entry.stream(),
+          new Transform({
+            transform(chunk: Buffer, _enc, cb) {
+              budget -= chunk.length
+              cb(budget < 0 ? new Error("quota_exceeded") : null, chunk)
+            },
+          }),
+          fs.createWriteStream(dest)
+        )
+      } catch (err) {
+        fs.rmSync(dest, { force: true })
+        throw err
+      }
       const stat = fs.statSync(dest)
       await storage.putFile(key, dest)
       const mimeType = resolveMime(name)
@@ -1170,6 +1187,8 @@ filesRouter.post("/:id/extract", async (req, res) => {
     // Tolerate a partial extract (e.g. a corrupt entry mid-archive) — whatever
     // made it in already has real DB rows and files on disk, so leaving it in
     // place beats a complex multi-row/multi-file rollback.
+    if ((err as Error)?.message === "quota_exceeded")
+      return res.status(413).json({ error: "quota_exceeded", folder: rootFolder, extracted })
     console.error("[extract] failed partway through:", err)
     return res.status(207).json({ error: "partial_extract", folder: rootFolder, extracted })
   } finally {

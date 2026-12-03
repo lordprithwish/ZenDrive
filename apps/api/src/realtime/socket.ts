@@ -101,12 +101,18 @@ export function initSocket(httpServer: HttpServer) {
     })
 
     // cursor / selection broadcast for collaborative space (generic payload)
-    socket.on("space:cursor", ({ spaceId, payload }: { spaceId: string; payload: any }) => {
+    // Only into a room this socket joined (space:join checked membership):
+    // socket.to() itself reaches any room, joined or not.
+    const inSpace = (spaceId: unknown) => typeof spaceId === "string" && socket.rooms.has(`space:${spaceId}`)
+
+    socket.on("space:cursor", ({ spaceId, payload }: { spaceId: string; payload: any } = {} as any) => {
+      if (!inSpace(spaceId)) return
       socket.to(`space:${spaceId}`).emit("space:cursor", { userId, payload })
     })
 
     // broadcast filesystem changes (after REST mutation, client emits)
-    socket.on("space:fs", ({ spaceId, event }: { spaceId: string; event: any }) => {
+    socket.on("space:fs", ({ spaceId, event }: { spaceId: string; event: any } = {} as any) => {
+      if (!inSpace(spaceId)) return
       socket.to(`space:${spaceId}`).emit("space:fs", { userId, event })
     })
 
