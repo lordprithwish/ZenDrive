@@ -2,9 +2,11 @@ import "dotenv/config"
 import { z } from "zod"
 
 const schema = z.object({
-  // Required, no default: a missing value used to fall back to "development",
-  // which is how prod ended up running in dev mode.
-  NODE_ENV: z.enum(["development", "production", "test"]),
+  // Fails safe: unset means production. Dev mode (dev-login, non-Secure
+  // cookie) has to be asked for with NODE_ENV=development — a missing value
+  // used to default to it, which is how prod ended up running in dev mode.
+  // A blank `NODE_ENV=` line counts as unset.
+  NODE_ENV: z.preprocess((v) => v || undefined, z.enum(["development", "production", "test"]).default("production")),
   PORT: z.coerce.number().default(4000),
   APP_URL: z.string().url(),
   // Trailing slash dropped: it's joined as `${WEB_URL}/pair`, and the web
@@ -35,9 +37,12 @@ const schema = z.object({
   // Path-style URLs (https://endpoint/bucket/key) instead of virtual-hosted
   // (https://bucket.endpoint/key) — required by most non-AWS S3-compatible
   // providers, including Vultr Object Storage.
-  S3_FORCE_PATH_STYLE: z
-    .preprocess((v) => v === "true" || v === "1", z.boolean())
-    .default(true),
+  // The default sits inside the preprocess: outside it, zod fed the default
+  // (boolean true) through the string check, so unset silently meant false.
+  S3_FORCE_PATH_STYLE: z.preprocess(
+    (v) => (v === undefined || v === "" ? undefined : v === "true" || v === "1"),
+    z.boolean().default(true)
+  ),
   // Optional — set to `.your-domain.tld` in production so the session cookie
   // is valid across subdomains (e.g. darkdrive.zenux.live + api.darkdrive.zenux.live).
   COOKIE_DOMAIN: z.string().optional(),

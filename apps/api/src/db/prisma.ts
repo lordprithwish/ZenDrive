@@ -13,10 +13,10 @@ export const prisma =
   new PrismaClient({
     // Prisma 7 dropped the embedded Rust engine: the driver is now ours to pass in.
     adapter: new PrismaPg({ connectionString: env.DATABASE_URL }),
-    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+    log: env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
   })
 
-if (process.env.NODE_ENV !== "production") g.prisma = prisma
+if (env.NODE_ENV !== "production") g.prisma = prisma
 
 // Graceful shutdown: close the pool when the process is asked to exit so we
 // don't leak connections on restart.
