@@ -379,7 +379,7 @@ syncRouter.post("/folders/:id/members", denyTempSession, async (req, res) => {
     .safeParse(req.body)
   if (!body.success) return res.status(400).json({ error: "invalid" })
   const { email, ...can } = body.data
-  const folder = await ownSynced(user, req.params.id)
+  const folder = await ownSynced(user, String(req.params.id))
   if (!folder) return res.status(404).json({ error: "not_found" })
   const target = await prisma.user.findUnique({ where: { email } })
   if (!target) return res.status(404).json({ error: "user_not_found" })

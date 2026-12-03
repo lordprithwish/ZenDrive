@@ -6,7 +6,6 @@ import { prisma } from "../db/prisma.js"
 import { currentUser, denyTempSession, requireAuth } from "../middleware/auth.js"
 import { getFileWithAccess, getFolderWithAccess } from "../lib/access.js"
 import { streamStoredFile } from "../lib/stream.js"
-import { env } from "../env.js"
 import { logActivity } from "../lib/activity.js"
 
 export const sharesRouter = Router()
@@ -58,12 +57,12 @@ sharesRouter.post("/", requireAuth, denyTempSession, async (req, res) => {
 // List shares for a resource
 sharesRouter.get("/for/:type/:id", requireAuth, async (req, res) => {
   const user = currentUser(req)
-  const type = req.params.type.toUpperCase() as "FILE" | "FOLDER"
+  const type = String(req.params.type).toUpperCase() as "FILE" | "FOLDER"
   const list = await prisma.share.findMany({
     where: {
       createdById: user.id,
       resourceType: type,
-      ...(type === "FILE" ? { fileId: req.params.id } : { folderId: req.params.id }),
+      ...(type === "FILE" ? { fileId: String(req.params.id) } : { folderId: String(req.params.id) }),
     },
   })
   // Whether a link has a password, never the hash itself.
@@ -72,7 +71,7 @@ sharesRouter.get("/for/:type/:id", requireAuth, async (req, res) => {
 
 sharesRouter.delete("/:id", requireAuth, async (req, res) => {
   const user = currentUser(req)
-  const s = await prisma.share.findUnique({ where: { id: req.params.id } })
+  const s = await prisma.share.findUnique({ where: { id: String(req.params.id) } })
   if (!s || s.createdById !== user.id) return res.status(403).json({ error: "forbidden" })
   await prisma.share.delete({ where: { id: s.id } })
   await logActivity({
@@ -147,7 +146,7 @@ sharesRouter.post("/resolve/:token", async (req, res) => {
 })
 
 // Public: download via share
-sharesRouter.get("/:token/download/:fileId?", async (req, res) => {
+sharesRouter.get("/:token/download{/:fileId}", async (req, res) => {
   const s = await prisma.share.findUnique({
     where: { token: req.params.token },
     include: { file: true, folder: true },
@@ -161,10 +160,10 @@ sharesRouter.get("/:token/download/:fileId?", async (req, res) => {
 
   if (!fileId) return res.status(400).json({ error: "file_required" })
 
-  // Password gate — same check /resolve does. Skipped only in local dev so a
-  // developer can hit the raw download URL without wiring up the prompt every
-  // time; production always enforces it.
-  if (s.passwordHash && env.NODE_ENV !== "development") {
+  // Password gate — same check /resolve does, in every environment: prod once
+  // ran with NODE_ENV=development, and a dev-only skip here opened every
+  // password-protected link.
+  if (s.passwordHash) {
     const password = Array.isArray(req.query.password)
       ? req.query.password[0]
       : req.query.password

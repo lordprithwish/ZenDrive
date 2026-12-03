@@ -661,7 +661,7 @@ spacesRouter.post("/:id/invites", denyTempSession, async (req, res) => {
       maxUses: z.number().int().positive().nullable().optional(),
     })
     .parse(req.body)
-  const space = await prisma.space.findUnique({ where: { id: req.params.id } })
+  const space = await prisma.space.findUnique({ where: { id: String(req.params.id) } })
   if (!space) return res.status(404).json({ error: "not_found" })
   if (!canManageSpace(space, user)) return res.status(403).json({ error: "forbidden" })
   const invite = await prisma.spaceInvite.create({

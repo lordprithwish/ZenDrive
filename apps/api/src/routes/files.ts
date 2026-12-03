@@ -312,7 +312,7 @@ filesRouter.post(
   chunkUpload.single("chunk"),
   async (req, res) => {
     const user = currentUser(req)
-    const s = sessions.get(req.params.uploadId)
+    const s = sessions.get(String(req.params.uploadId))
     const cleanup = () => {
       if (req.file) {
         try {

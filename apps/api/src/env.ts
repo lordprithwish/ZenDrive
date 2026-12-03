@@ -2,7 +2,9 @@ import "dotenv/config"
 import { z } from "zod"
 
 const schema = z.object({
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  // Required, no default: a missing value used to fall back to "development",
+  // which is how prod ended up running in dev mode.
+  NODE_ENV: z.enum(["development", "production", "test"]),
   PORT: z.coerce.number().default(4000),
   APP_URL: z.string().url(),
   // Trailing slash dropped: it's joined as `${WEB_URL}/pair`, and the web

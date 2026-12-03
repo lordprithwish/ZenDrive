@@ -13,10 +13,11 @@ export const sessionMiddleware = session({
   name: "dd.sid",
   cookie: {
     httpOnly: true,
-    // In production the web app and the API live on different subdomains, so
-    // fetches are cross-origin. `SameSite=None; Secure` (over HTTPS) makes the
-    // session cookie flow with those credentialed requests; dev stays on lax.
-    sameSite: isProd ? "none" : "lax",
+    // Lax everywhere. The web app, gallery and API are different subdomains
+    // of one registrable domain — the same *site* — so Lax still rides along
+    // on their credentialed fetches, while a page on any other site can no
+    // longer make the browser send it (CSRF on form-postable routes).
+    sameSite: "lax",
     secure: isProd,
     domain: env.COOKIE_DOMAIN,
     maxAge: 1000 * 60 * 60 * 24 * 30,

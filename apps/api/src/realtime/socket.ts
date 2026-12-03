@@ -82,10 +82,13 @@ export function initSocket(httpServer: HttpServer) {
       socket.on("disconnect", () => clearTimeout(timer))
     }
 
-    socket.on("space:join", async (spaceId: string, ack?: (ok: boolean) => void) => {
-      const member = await prisma.spaceMember.findUnique({
-        where: { spaceId_userId: { spaceId, userId } },
-      })
+    socket.on("space:join", async (spaceId: unknown, ack?: (ok: boolean) => void) => {
+      // A socket handler's rejection isn't caught by anything — a non-string
+      // id reaching Prisma would take the whole process down.
+      if (typeof spaceId !== "string") return ack?.(false)
+      const member = await prisma.spaceMember
+        .findUnique({ where: { spaceId_userId: { spaceId, userId } } })
+        .catch(() => null)
       if (!member) return ack?.(false)
       socket.join(`space:${spaceId}`)
       socket.to(`space:${spaceId}`).emit("presence:join", { userId })

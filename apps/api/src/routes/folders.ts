@@ -125,7 +125,7 @@ foldersRouter.get("/:id/thumbnail", async (req, res) => {
 // Upload or replace a folder's custom thumbnail image.
 foldersRouter.post("/:id/thumbnail", thumbUpload.single("thumbnail"), async (req, res) => {
   const user = currentUser(req)
-  const folder = await getFolderWithAccess(user.id, req.params.id, "write")
+  const folder = await getFolderWithAccess(user.id, String(req.params.id), "write")
   if (!folder) return res.status(403).json({ error: "forbidden" })
   const file = req.file
   if (!file) return res.status(400).json({ error: "no_file" })

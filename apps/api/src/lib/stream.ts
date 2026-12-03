@@ -31,13 +31,22 @@ export async function streamStoredFile(
   }
   const total = info.size
 
-  if (opts.disposition === "inline") allowFrameEmbedding(res)
+  const { type, disposition } = safeServing(opts.contentType ?? file.mimeType, opts.disposition)
+  if (disposition === "inline") allowFrameEmbedding(res)
+  // User bytes on the API's origin, which holds the session cookie: a
+  // sandboxed document gets an opaque origin and runs no script, so even a
+  // type that slips through can't act as the signed-in user. PDF is left out
+  // only because Chrome refuses to open its viewer in a sandboxed document.
+  if (type !== "application/pdf") {
+    const csp = res.getHeader("Content-Security-Policy")
+    res.setHeader("Content-Security-Policy", `${typeof csp === "string" ? `${csp}; ` : ""}sandbox`)
+  }
   res.setHeader("Accept-Ranges", "bytes")
   res.setHeader("Cache-Control", "no-store")
-  res.setHeader("Content-Type", opts.contentType ?? file.mimeType)
+  res.setHeader("Content-Type", type)
   res.setHeader(
     "Content-Disposition",
-    `${opts.disposition}; filename="${encodeURIComponent(file.name)}"`
+    `${disposition}; filename="${encodeURIComponent(file.name)}"`
   )
 
   const rangeHeader = Array.isArray(req.headers.range)
@@ -70,6 +79,25 @@ export async function streamStoredFile(
     return
   }
   await pipeRange(res, file.storageKey)
+}
+
+// The stored mimeType is whatever the uploader's client claimed, so it can't
+// decide how a browser treats the bytes. Media and PDF keep their type (the
+// players and viewer need it); anything textual is shown as plain text, never
+// rendered (HTML, JS, XML...); the rest only ever downloads.
+const MEDIA = /^(image|video|audio)\/[\w.+-]+$/
+// Office types stay too: the Google/Microsoft preview viewers fetch these URLs
+// and no browser renders them as a page.
+const OFFICE = /^application\/(vnd\.openxmlformats-officedocument\.[\w.]+|msword|vnd\.ms-(excel|powerpoint))$/
+const TEXTUAL = /^(text\/|application\/(json|javascript|xml|x-sh|x-yaml|yaml|toml|x-sql|x-httpd-php)$)/
+export function safeServing(
+  mimeType: string,
+  disposition: "inline" | "attachment"
+): { type: string; disposition: "inline" | "attachment" } {
+  const m = mimeType.split(";")[0].trim().toLowerCase()
+  if (m === "text/vtt" || m === "application/pdf" || MEDIA.test(m) || OFFICE.test(m)) return { type: m, disposition }
+  if (TEXTUAL.test(m)) return { type: "text/plain; charset=utf-8", disposition }
+  return { type: "application/octet-stream", disposition: "attachment" }
 }
 
 // Parses a single-range `bytes=start-end` header against a known total size.
