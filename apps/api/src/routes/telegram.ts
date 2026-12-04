@@ -1,5 +1,6 @@
 import { Router } from "express"
 import { z } from "zod"
+import { isSealed, open, seal } from "../lib/secretBox.js"
 import { prisma } from "../db/prisma.js"
 import { currentUser, requireAuth } from "../middleware/auth.js"
 import { getFolderWithAccess, assertUserTelegramFolderId } from "../lib/access.js"
@@ -124,6 +125,16 @@ telegramRouter.post("/import", async (req, res) => {
     if (importsInFlight.has(user.id)) return res.status(429).json({ error: "already_importing" })
     const linked = await prisma.telegramSession.findUnique({ where: { userId: user.id } })
     if (!linked) return res.status(400).json({ error: "not_linked" })
+    const session = open(linked.session)
+    // Unreadable means SESSION_SECRET changed since it was linked: the link
+    // is dead either way, so drop it and have the user link again.
+    if (session === null) {
+      await prisma.telegramSession.delete({ where: { userId: user.id } })
+      return res.status(400).json({ error: "not_linked" })
+    }
+    // Linked before sessions were encrypted: encrypt it now.
+    if (!isSealed(linked.session))
+      await prisma.telegramSession.update({ where: { userId: user.id }, data: { session: seal(session) } })
 
     const targetFolderId = folderId
       ? (await getFolderWithAccess(user.id, folderId, "write"))?.id
@@ -141,7 +152,7 @@ telegramRouter.post("/import", async (req, res) => {
     importsInFlight.add(user.id)
     res.status(202).json({ ok: true, started: true })
 
-    runTelegramImport(user.id, linked.session, targetFolderId, quota, startUsedBytes)
+    runTelegramImport(user.id, session, targetFolderId, quota, startUsedBytes)
       .then((progress) => {
         getIO()?.to(`user:${user.id}`).emit("telegram:import:done", progress)
       })

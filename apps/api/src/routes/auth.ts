@@ -29,10 +29,9 @@ authRouter.get(
   passport.authenticate("google", { failureRedirect: `${env.WEB_URL}/login?error=oauth` }),
   (req, res) => {
     if (req.user) {
-      const ip =
-        (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim() ||
-        req.ip ||
-        null
+      // req.ip, not the first X-Forwarded-For entry: that one is whatever the
+      // client wrote; `trust proxy` already takes the address nginx saw.
+      const ip = req.ip || null
       prisma.loginEvent
         .create({
           data: {

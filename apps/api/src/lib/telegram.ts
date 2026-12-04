@@ -6,6 +6,7 @@ import { Api, TelegramClient } from "telegram"
 import { StringSession } from "telegram/sessions/index.js"
 import { NewMessage, type NewMessageEvent } from "telegram/events/index.js"
 import { env } from "../env.js"
+import { seal } from "./secretBox.js"
 import { prisma } from "../db/prisma.js"
 import { storage, newStorageKey, newScratchPath } from "../storage/index.js"
 import { queueThumbnail } from "./thumbnails.js"
@@ -116,7 +117,7 @@ export function startTelegramLogin(userId: string, phone: string): PendingLogin 
       },
     })
     .then(async () => {
-      const session = client.session.save() as unknown as string
+      const session = seal(client.session.save() as unknown as string)
       await prisma.telegramSession.upsert({
         where: { userId },
         update: { session, phone },

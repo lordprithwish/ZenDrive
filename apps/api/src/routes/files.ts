@@ -1635,6 +1635,20 @@ filesRouter.patch("/:id/owner", async (req, res) => {
   const allowed =
     space && (space.ownerId === ownerId || space.members.some((m) => m.userId === ownerId))
   if (!allowed) return res.status(400).json({ error: "invalid_owner" })
+  // And the file has to actually be in that space — its own, or linked into
+  // one of its folders. Otherwise any space would do as a pretext, and a file
+  // could be handed to (and charged to) anyone who shares one with you.
+  const inSpace =
+    file.spaceId === spaceId ||
+    !!(await prisma.fileShortcut.findFirst({ where: { fileId: file.id, folder: { spaceId } } }))
+  if (!inSpace) return res.status(400).json({ error: "not_in_space" })
+  // Ownership is what quota is charged to, so it can't push them past theirs.
+  const [newOwner, theirUsed] = await Promise.all([
+    prisma.user.findUnique({ where: { id: ownerId }, select: { storageQuotaBytes: true } }),
+    prisma.file.aggregate({ _sum: { size: true }, where: { ownerId, isTrashed: false } }),
+  ])
+  if (!newOwner || (theirUsed._sum.size ?? BigInt(0)) + file.size > newOwner.storageQuotaBytes)
+    return res.status(413).json({ error: "quota_exceeded" })
   const updated = await prisma.file.update({ where: { id: file.id }, data: { ownerId } })
   await logActivity({ userId: user.id, fileId: file.id, action: "owner" })
   res.json({ ...updated, size: Number(updated.size) })

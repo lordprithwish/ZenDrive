@@ -117,7 +117,11 @@ app.use((err: any, _req: express.Request, res: express.Response, _n: express.Nex
   console.error("[api error]", err)
   if (err?.name === "ZodError") return res.status(400).json({ error: "invalid", issues: err.issues })
   if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "too_large" })
-  res.status(err.status || 500).json({ error: err.message || "internal" })
+  // A deliberate 4xx carries its message (it's the error code clients switch
+  // on); anything else is unexpected, and its message is internals (Prisma
+  // query text, paths) — logged above, not sent.
+  const status = err.status || 500
+  res.status(status).json({ error: status < 500 && err.message ? err.message : "internal" })
 })
 
 const server = http.createServer(app)

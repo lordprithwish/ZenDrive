@@ -209,13 +209,45 @@ function probeImageSize(src: string): Promise<{ w: number; h: number } | null> {
 // --- per-kind renderers ----------------------------------------------------
 // Each writes a JPEG to `outJpg` and resolves true on success.
 
+// ImageMagick picks a decoder from the file's contents, not its name, and
+// some of its formats are scripts (MVG, MSL) or fetch other files (SVG, text:)
+// — a ".jpg" upload that's really MVG can read files off the server into its
+// thumbnail. So the format is decided here from the magic bytes, only among
+// plain raster formats, and handed to convert explicitly (`png:file`).
+// Anything else, SVG included, gets no thumbnail.
+export function rasterCoder(head: Buffer): string | null {
+  const ascii = (a: number, b: number) => head.toString("latin1", a, b)
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "jpeg"
+  if (ascii(0, 8) === "\x89PNG\r\n\x1a\n") return "png"
+  if (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a") return "gif"
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "webp"
+  if (ascii(0, 2) === "BM") return "bmp"
+  if (ascii(0, 4) === "II*\0" || ascii(0, 4) === "MM\0*") return "tiff"
+  if (ascii(4, 8) === "ftyp") {
+    const brand = ascii(8, 12)
+    if (/^(heic|heix|hevc|hevx|mif1|msf1)$/.test(brand)) return "heic"
+    if (/^(avif|avis)$/.test(brand)) return "avif"
+  }
+  if (head[0] === 0 && head[1] === 0 && head[2] === 1 && head[3] === 0) return "ico"
+  return null
+}
+
 export async function renderImage(src: string, outJpg: string): Promise<boolean> {
+  const head = Buffer.alloc(16)
+  const fd = fs.openSync(src, "r")
+  try {
+    fs.readSync(fd, head, 0, 16, 0)
+  } finally {
+    fs.closeSync(fd)
+  }
+  const coder = rasterCoder(head)
+  if (!coder) return false
   // `[0]` takes the first frame/page of multi-frame inputs (animated GIF, TIFF).
   // `-thumbnail WxH>` only shrinks (the `>`), preserving aspect ratio.
   return run(
     "convert",
     [
-      `${src}[0]`,
+      `${coder}:${src}[0]`,
       "-auto-orient",
       "-background",
       "white",

@@ -143,28 +143,46 @@ meRouter.post("/request-upgrade", async (req, res) => {
   res.json({ ok: true })
 })
 
-// Directory search used by the invite autocomplete. Casts a wider net than a
-// strict `contains` so the client's fuzzy matcher has something to work with
-// on typos (e.g. "jhon" still surfaces users whose name starts with "jh").
-// Requires at least 2 chars so we don't hand out the entire user directory.
+// Invite autocomplete. Not a directory: it used to match any user from two
+// letters, so a loop over "aa".."zz" listed every account's email. Now partial
+// matches only come from people the user already shares something with (a
+// space, or a shared synced folder, either way round); anyone else is found
+// only by typing their exact email — which the user then already knows.
 meRouter.get("/user-search", async (req, res) => {
   const user = currentUser(req)
   const q = String(req.query.q ?? "").trim()
-  const limit = Math.min(
-    parseInt(String(req.query.limit ?? "30"), 10) || 30,
-    50
-  )
+  const limit = Math.min(parseInt(String(req.query.limit ?? "30"), 10) || 30, 50)
   if (q.length < 2) return res.json({ users: [] })
   const head = q.slice(0, 2)
+  const me = user.id
   const users = await prisma.user.findMany({
     where: {
-      id: { not: user.id },
+      id: { not: me },
       disabledAt: null,
       OR: [
-        { email: { contains: q, mode: "insensitive" } },
-        { name: { contains: q, mode: "insensitive" } },
-        { email: { startsWith: head, mode: "insensitive" } },
-        { name: { startsWith: head, mode: "insensitive" } },
+        { email: { equals: q, mode: "insensitive" } },
+        {
+          AND: [
+            {
+              OR: [
+                { memberships: { some: { space: { OR: [{ ownerId: me }, { members: { some: { userId: me } } }] } } } },
+                { spaces: { some: { members: { some: { userId: me } } } } },
+                { sharedFolders: { some: { folder: { OR: [{ ownerId: me }, { members: { some: { userId: me } } }] } } } },
+                { folders: { some: { members: { some: { userId: me } } } } },
+              ],
+            },
+            {
+              // Wider than `contains` so the client's fuzzy matcher has
+              // something to work with on typos ("jhon" still finds "jh...").
+              OR: [
+                { email: { contains: q, mode: "insensitive" } },
+                { name: { contains: q, mode: "insensitive" } },
+                { email: { startsWith: head, mode: "insensitive" } },
+                { name: { startsWith: head, mode: "insensitive" } },
+              ],
+            },
+          ],
+        },
       ],
     },
     select: { id: true, name: true, email: true, avatarUrl: true },

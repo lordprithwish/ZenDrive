@@ -256,7 +256,10 @@ spacesRouter.get("/:id/overview", async (req, res) => {
   for (const f of spaceFolders)
     lastActivityMs = Math.max(lastActivityMs, f.updatedAt.getTime())
 
-  const members = projectMembers(space)
+  // Anyone signed in can open a public space; its members' email addresses
+  // are for the people in it, not for every passer-by.
+  const insider = isOwner || isMember || user.role === "ADMIN"
+  const members = projectMembers(space).map((m) => (insider ? m : { ...m, email: "" }))
   res.json({
     space: {
       id: space.id,
@@ -743,12 +746,20 @@ spacesRouter.post("/invites/:token/accept", async (req, res) => {
     where: { spaceId_userId: { spaceId: space.id, userId: user.id } },
   })
   if (!existing) {
-    await prisma.spaceMember.create({
-      data: { spaceId: space.id, userId: user.id, role: invite.role },
-    })
-    await prisma.spaceInvite.update({
-      where: { id: invite.id },
+    // Take a use first, conditioned on one being left: checked-then-counted,
+    // a burst of accepts all saw the same count and all got in.
+    const { count } = await prisma.spaceInvite.updateMany({
+      where: {
+        id: invite.id,
+        ...(invite.maxUses != null && { useCount: { lt: invite.maxUses } }),
+      },
       data: { useCount: { increment: 1 } },
+    })
+    if (!count) return res.status(410).json({ error: "exhausted" })
+    await prisma.spaceMember.upsert({
+      where: { spaceId_userId: { spaceId: space.id, userId: user.id } },
+      update: {},
+      create: { spaceId: space.id, userId: user.id, role: invite.role },
     })
   }
   res.json({ spaceId: space.id, spaceName: space.name })

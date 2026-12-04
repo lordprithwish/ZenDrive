@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import { Router } from "express"
 import { z } from "zod"
 import bcrypt from "bcryptjs"
@@ -7,6 +8,39 @@ import { currentUser, denyTempSession, requireAuth } from "../middleware/auth.js
 import { getFileWithAccess, getFolderWithAccess } from "../lib/access.js"
 import { streamStoredFile } from "../lib/stream.js"
 import { logActivity } from "../lib/activity.js"
+import { redis } from "../db/redis.js"
+import { env } from "../env.js"
+
+// A password-protected link's password is checked once, at /resolve, which
+// then hands back this grant for the download URLs: expiring, bound to this
+// share and to its current password hash (changing the password voids it).
+const GRANT_TTL_MS = 12 * 60 * 60 * 1000
+const grantSig = (shareId: string, hash: string, exp: number) =>
+  crypto.createHmac("sha256", env.SESSION_SECRET).update(`share:${shareId}:${hash}:${exp}`).digest("base64url")
+function shareGrant(shareId: string, hash: string): string {
+  const exp = Date.now() + GRANT_TTL_MS
+  return `${exp}.${grantSig(shareId, hash, exp)}`
+}
+function grantOk(grant: string, shareId: string, hash: string): boolean {
+  const [expRaw, sig] = grant.split(".")
+  const exp = Number(expRaw)
+  if (!Number.isInteger(exp) || exp < Date.now() || !sig) return false
+  const want = Buffer.from(grantSig(shareId, hash, exp))
+  const got = Buffer.from(sig)
+  return got.length === want.length && crypto.timingSafeEqual(got, want)
+}
+
+// Wrong guesses per address per link: 10 in 15 minutes, then every attempt
+// is refused until the window passes. Only failures count, so a right password
+// is never locked out by its own earlier typos past the window.
+const PW_FAIL_LIMIT = 10
+async function passwordOk(ip: string | undefined, token: string, hash: string, password?: string) {
+  const key = `dd:sharepw:${ip ?? "?"}:${token}`
+  if (Number(await redis.get(key)) >= PW_FAIL_LIMIT) return false
+  if (password && (await bcrypt.compare(password, hash))) return true
+  if ((await redis.incr(key)) === 1) await redis.expire(key, 15 * 60)
+  return false
+}
 
 export const sharesRouter = Router()
 
@@ -92,17 +126,19 @@ sharesRouter.post("/resolve/:token", async (req, res) => {
   if (!s) return res.status(404).json({ error: "not_found" })
   if (s.expiresAt && s.expiresAt < new Date()) return res.status(410).json({ error: "expired" })
 
+  let grant: string | undefined
   if (s.passwordHash) {
-    const password = z.string().optional().parse(req.body?.password)
-    if (!password || !(await bcrypt.compare(password, s.passwordHash))) {
+    const password = z.string().max(256).optional().parse(req.body?.password)
+    if (!(await passwordOk(req.ip, s.token, s.passwordHash, password)))
       return res.status(401).json({ error: "password_required" })
-    }
+    grant = shareGrant(s.id, s.passwordHash)
   }
 
   if (s.resourceType === "FILE" && s.file) {
     res.json({
       type: "FILE",
       permission: s.permission,
+      grant,
       file: { ...s.file, size: Number(s.file.size) },
     })
   } else if (s.resourceType === "FOLDER" && s.folder) {
@@ -134,6 +170,7 @@ sharesRouter.post("/resolve/:token", async (req, res) => {
     res.json({
       type: "FOLDER",
       permission: s.permission,
+      grant,
       includeSubfolders: s.includeSubfolders,
       folder: here,
       breadcrumbs: path,
@@ -163,11 +200,11 @@ sharesRouter.get("/:token/download{/:fileId}", async (req, res) => {
   // Password gate — same check /resolve does, in every environment: prod once
   // ran with NODE_ENV=development, and a dev-only skip here opened every
   // password-protected link.
+  // Takes the grant /resolve handed out, never the password itself: download
+  // links are plain URLs, and URLs end up in history and proxy logs.
   if (s.passwordHash) {
-    const password = Array.isArray(req.query.password)
-      ? req.query.password[0]
-      : req.query.password
-    if (typeof password !== "string" || !(await bcrypt.compare(password, s.passwordHash))) {
+    const grant = Array.isArray(req.query.grant) ? req.query.grant[0] : req.query.grant
+    if (typeof grant !== "string" || !grantOk(grant, s.id, s.passwordHash)) {
       return res.status(401).json({ error: "password_required" })
     }
   }

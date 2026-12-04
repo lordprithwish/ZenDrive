@@ -66,9 +66,10 @@ function ShareShell({ children }: { children: React.ReactNode }) {
 
 type SharedFolder = Folder & { fileCount: number; folderCount: number }
 type Resolved =
-  | { type: "FILE"; permission: "VIEW" | "EDIT"; file: FileItem }
+  | { type: "FILE"; permission: "VIEW" | "EDIT"; file: FileItem; grant?: string }
   | {
       type: "FOLDER"
+      grant?: string
       permission: "VIEW" | "EDIT"
       /** Whether the link opens the folders inside the shared one: when not, none are listed. */
       includeSubfolders: boolean
@@ -79,17 +80,19 @@ type Resolved =
       files: FileItem[]
     }
 
-function shareInlineUrl(token: string, fileId?: string, password?: string) {
+// `grant` is what /resolve hands back for a password-protected link — the
+// password itself never goes in a URL.
+function shareInlineUrl(token: string, fileId?: string, grant?: string) {
   const params = new URLSearchParams({ inline: "1" })
-  if (password) params.set("password", password)
+  if (grant) params.set("grant", grant)
   return apiUrl(
     `/api/shares/${token}/download${fileId ? `/${fileId}` : ""}?${params}`
   )
 }
 
-function shareDownloadUrl(token: string, fileId?: string, password?: string) {
+function shareDownloadUrl(token: string, fileId?: string, grant?: string) {
   const params = new URLSearchParams()
-  if (password) params.set("password", password)
+  if (grant) params.set("grant", grant)
   const qs = params.toString()
   return apiUrl(
     `/api/shares/${token}/download${fileId ? `/${fileId}` : ""}${qs ? `?${qs}` : ""}`
@@ -248,14 +251,14 @@ export function SharePage() {
             </div>
             <Button
               nativeButton={false}
-              render={<a href={shareDownloadUrl(token!, undefined, password)} />}
+              render={<a href={shareDownloadUrl(token!, undefined, data.grant)} />}
               className="shrink-0"
             >
               <DownloadIcon size={16} /> Download
             </Button>
           </div>
           <div className="bg-muted grid min-h-0 flex-1 place-items-center overflow-hidden rounded-2xl border">
-            <FileViewer file={f} src={shareInlineUrl(token!, undefined, password)} layout="fill" />
+            <FileViewer file={f} src={shareInlineUrl(token!, undefined, data.grant)} layout="fill" />
           </div>
         </div>
       </ShareShell>
@@ -391,7 +394,7 @@ export function SharePage() {
                     <span className="bg-muted grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg">
                       {f.mimeType.startsWith("image/") ? (
                         <img
-                          src={shareInlineUrl(token!, f.id, password)}
+                          src={shareInlineUrl(token!, f.id, data.grant)}
                           alt=""
                           loading="lazy"
                           className="size-full object-cover"
@@ -413,7 +416,7 @@ export function SharePage() {
                   </span>
                   <span className="text-muted-foreground hidden text-xs sm:block">{relativeTime(f.createdAt)}</span>
                   <a
-                    href={shareDownloadUrl(token!, f.id, password)}
+                    href={shareDownloadUrl(token!, f.id, data.grant)}
                     aria-label={`Download ${f.name}`}
                     className="text-muted-foreground hover:text-foreground hover:bg-accent relative z-10 grid size-8 place-items-center justify-self-end rounded-lg transition-colors"
                   >
@@ -442,7 +445,7 @@ export function SharePage() {
           <SharedFileModal
             file={preview}
             token={token!}
-            password={password}
+            grant={data.grant}
             onClose={() => setPreview(null)}
           />
         )}
@@ -454,12 +457,12 @@ export function SharePage() {
 function SharedFileModal({
   file,
   token,
-  password,
+  grant,
   onClose,
 }: {
   file: FileItem
   token: string
-  password: string
+  grant?: string
   onClose: () => void
 }) {
   return (
@@ -469,7 +472,7 @@ function SharedFileModal({
           on top — where the close button already sits. */}
       <DialogContent className="flex h-[calc(100dvh-2rem)] w-full flex-col gap-0 overflow-hidden p-0 lg:flex-row">
         <div className="bg-muted flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden">
-          <FileViewer file={file} src={shareInlineUrl(token, file.id, password)} layout="fill" />
+          <FileViewer file={file} src={shareInlineUrl(token, file.id, grant)} layout="fill" />
         </div>
         <ScrollArea className="max-h-[40%] shrink-0 border-b max-lg:order-first lg:max-h-none lg:w-72 lg:border-b-0 lg:border-l">
           <aside className="flex flex-col gap-3 p-4">
@@ -479,7 +482,7 @@ function SharedFileModal({
               </DialogTitle>
             </div>
             <a
-              href={shareDownloadUrl(token, file.id, password)}
+              href={shareDownloadUrl(token, file.id, grant)}
               className="text-primary inline-flex items-center gap-1.5 text-sm hover:underline"
             >
               <DownloadIcon size={14} /> Download

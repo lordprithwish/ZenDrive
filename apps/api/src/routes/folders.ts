@@ -38,6 +38,9 @@ const thumbUpload = multer({
 })
 
 export const foldersRouter = Router()
+
+// Cap on every walk up the parent chain — far deeper than any real tree.
+const MAX_DEPTH = 64
 foldersRouter.use(requireAuth)
 
 // List contents of a folder (subfolders + files)
@@ -47,8 +50,14 @@ foldersRouter.get("/:id/contents", async (req, res) => {
   const folder = await getFolderWithAccess(user.id, id, "read", { role: user.role })
   if (!folder) return res.status(404).json({ error: "not_found" })
 
-  const includeHidden = req.query.includeHidden === "1"
-  const includeTrashed = req.query.includeTrashed === "1"
+  // Hidden and binned items are for people who can change the folder, not
+  // for read-only viewers (a public space's visitors, a space's viewers).
+  const wantsMore = req.query.includeHidden === "1" || req.query.includeTrashed === "1"
+  // Admins keep it: the recycle bin browses other users' binned folders here.
+  const mayMore =
+    wantsMore && (user.role === "ADMIN" || !!(await getFolderWithAccess(user.id, folder.id, "write")))
+  const includeHidden = mayMore && req.query.includeHidden === "1"
+  const includeTrashed = mayMore && req.query.includeTrashed === "1"
 
   const [folders, realFiles, shortcuts, path] = await Promise.all([
     prisma.folder.findMany({
@@ -170,7 +179,9 @@ async function breadcrumbs(folderId: string) {
       where: { id: folderId },
       select: { id: true, name: true, parentId: true },
     })
-  while (cur) {
+  // Depth-guarded like the other parent walks: two moves racing each other
+  // can leave a parent cycle, and an unguarded walk would then never end.
+  for (let i = 0; cur && i < MAX_DEPTH; i++) {
     crumbs.unshift({ id: cur.id, name: cur.name })
     if (!cur.parentId) break
     cur = await prisma.folder.findUnique({
@@ -318,6 +329,7 @@ foldersRouter.post("/:id/mirror", async (req, res) => {
   if (source.parentId === target.id) return res.status(400).json({ error: "already_there" })
 
   const targetSpaceId = target.spaceId
+  const sourceIsMine = source.ownerId === user.id
 
   // Found by name before it is made, so linking the same folder again tops up
   // the one that's there with what's new instead of leaving a second copy of
@@ -344,7 +356,14 @@ foldersRouter.post("/:id/mirror", async (req, res) => {
   async function walk(sourceId: string, destId: string) {
     const [files, subFolders] = await Promise.all([
       prisma.file.findMany({
-        where: { folderId: sourceId, isTrashed: false, isHidden: false },
+        // Not another member's file still waiting for the owner's yes: a
+        // link to it would be a way in that the listing itself never gives.
+        where: {
+          folderId: sourceId,
+          isTrashed: false,
+          isHidden: false,
+          ...(sourceIsMine ? {} : visibleTo(user.id)),
+        },
         select: { id: true },
       }),
       prisma.folder.findMany({
@@ -389,8 +408,9 @@ async function cascadeSpaceId(rootFolderId: string, spaceId: string | null) {
 async function isDescendant(rootId: string, candidateId: string): Promise<boolean> {
   // true if candidateId is a descendant of rootId
   let cur: string | null = candidateId
-  while (cur) {
-    if (cur === rootId) return true
+  for (let i = 0; cur; i++) {
+    // Too deep to tell (or a cycle): say yes, so the move that asked is refused.
+    if (cur === rootId || i >= MAX_DEPTH) return true
     const p: { parentId: string | null } | null = await prisma.folder.findUnique({
       where: { id: cur },
       select: { parentId: true },
