@@ -1,0 +1,35 @@
+# Typecheck and test every package on every push and PR.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # env.ts validates at import (the telegram test pulls it in). Dummy values:
+    # nothing here connects to a database or Google.
+    env:
+      APP_URL: http://localhost:4400
+      WEB_URL: http://localhost:4200
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      REDIS_URL: redis://localhost:6379
+      SESSION_SECRET: ci-session-secret
+      GOOGLE_CLIENT_ID: ci
+      GOOGLE_CLIENT_SECRET: ci
+      GOOGLE_CALLBACK_URL: http://localhost:4400/api/auth/google/callback
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Generated types the typecheck needs: the Prisma client, and sync-core's
+      # .d.ts files that apps/sync imports through dist/.
+      - run: pnpm --filter api db:generate
+      - run: pnpm --filter @workspace/sync-core build
+      - run: pnpm typecheck
+      - run: pnpm test

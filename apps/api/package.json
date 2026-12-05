@@ -8,8 +8,9 @@
     "build": "prisma generate && tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
+    "test": "for f in src/lib/*.test.ts; do tsx \"$f\" || exit 1; done",
     "db:generate": "prisma generate",
-    "db:push": "prisma db push",
+    "db:deploy": "prisma migrate deploy",
     "db:migrate": "prisma migrate dev",
     "db:studio": "prisma studio"
   },

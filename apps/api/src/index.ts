@@ -26,6 +26,8 @@ import { bearerAuth } from "./auth/deviceToken.js"
 import { ALLOWED_ORIGINS } from "./lib/origins.js"
 import { initSocket } from "./realtime/socket.js"
 import { initTelegramBot } from "./lib/telegram.js"
+import { prisma } from "./db/prisma.js"
+import { redis } from "./db/redis.js"
 
 const app = express()
 
@@ -96,7 +98,19 @@ app.get("/", (req, res) => {
 </div></body></html>`)
 })
 
-app.get("/api/health", (_req, res) => res.json({ ok: true }))
+// Uptime monitors hit this, so it has to fail when the app can't do its job:
+// both stores answer, or 503. Capped at 2s each — a down Redis otherwise
+// queues the PING forever (ioredis' offline queue) and the check never returns.
+app.get("/api/health", async (_req, res) => {
+  const check = (p: Promise<unknown>) =>
+    Promise.race([
+      p.then(() => true),
+      new Promise<boolean>((r) => setTimeout(() => r(false), 2000).unref()),
+    ]).catch(() => false)
+  const [db, redisOk] = await Promise.all([check(prisma.$queryRaw`SELECT 1`), check(redis.ping())])
+  const ok = db && redisOk
+  res.status(ok ? 200 : 503).json({ ok, db, redis: redisOk })
+})
 app.use("/api/auth", authRouter)
 app.use("/api/folders", foldersRouter)
 app.use("/api/files", filesRouter)

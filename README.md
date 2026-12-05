@@ -56,10 +56,8 @@ always lands on the day it was taken regardless of where it's viewed.
 # apps/api/.env — the gallery is a separate origin, so it needs trusting
 GALLERY_URL=http://localhost:4300
 
-# adds User.photosRootFolderId + File.takenAt. Both columns are new and
-# nullable, so Prisma's "might be data loss" warning about the unique index
-# is spurious — existing rows are all NULL, and NULLs don't collide.
-cd apps/api && npx prisma db push --accept-data-loss
+# User.photosRootFolderId + File.takenAt are in the baseline migration
+cd apps/api && pnpm db:deploy
 pnpm --filter gallery dev     # http://localhost:4300
 pnpm --filter gallery-mobile dev
 ```
@@ -131,8 +129,20 @@ cp apps/api/.env.example apps/api/.env
 
 ```bash
 cd apps/api
-pnpm db:push     # creates tables from prisma/schema.prisma
+pnpm db:deploy   # applies prisma/migrations
 pnpm db:generate # regen client
+```
+
+Schema changes: edit `schema.prisma`, run `pnpm db:migrate --name <what>`
+(creates a migration in `prisma/migrations/` and applies it locally), commit
+the migration, and `pnpm db:deploy` on prod. No more `db push`.
+
+A database that was built with `db push` before migrations existed (prod) is
+marked as already at the baseline once, instead of re-creating its tables:
+
+```bash
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma  # expect "No difference detected"
+npx prisma migrate resolve --applied 0_init
 ```
 
 ### 4. Run

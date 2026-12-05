@@ -27,6 +27,14 @@ const shutdown = async () => {
     // ignore
   }
 }
-process.once("SIGINT", shutdown)
-process.once("SIGTERM", shutdown)
+// A signal listener replaces Node's default "exit on SIGTERM", so it must exit
+// itself — without this every `pm2 restart` left the old process holding :4400.
+// The 3s cap keeps a hung pool from blocking the exit.
+const exitOnSignal = async () => {
+  setTimeout(() => process.exit(0), 3000).unref()
+  await shutdown()
+  process.exit(0)
+}
+process.once("SIGINT", exitOnSignal)
+process.once("SIGTERM", exitOnSignal)
 process.once("beforeExit", shutdown)
