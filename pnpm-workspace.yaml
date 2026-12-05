@@ -13,4 +13,4 @@ allowBuilds:
   prisma: true
   utf-8-validate: false
   electron-winstaller: false
-  core-js: set this to true or false
+  core-js: true
