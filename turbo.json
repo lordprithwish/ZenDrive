@@ -36,6 +36,16 @@
     "test": {
       "dependsOn": [
         "^build"
+      ],
+      "env": [
+        "APP_URL",
+        "WEB_URL",
+        "DATABASE_URL",
+        "REDIS_URL",
+        "SESSION_SECRET",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "GOOGLE_CALLBACK_URL"
       ]
     }
   }
