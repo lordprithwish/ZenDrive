@@ -13,7 +13,11 @@ const port = Number(process.env.PORT) || 4200
 const allowedHosts: string[] | true = (() => {
   const raw = process.env.ALLOWED_HOSTS
   if (raw === "*") return true
-  if (raw) return raw.split(",").map((s) => s.trim()).filter(Boolean)
+  if (raw)
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
   return ["darkdrive.zenux.live", "localhost", "127.0.0.1"]
 })()
 
@@ -66,7 +70,12 @@ export default defineConfig({
         icons: [
           { src: "/pwa-192.png", sizes: "192x192", type: "image/png" },
           { src: "/pwa-512.png", sizes: "512x512", type: "image/png" },
-          { src: "/pwa-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+          {
+            src: "/pwa-512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
+          },
         ],
       },
     }),
@@ -74,6 +83,15 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          posthog: ["posthog-js"],
+        },
+      },
     },
   },
   server: {

@@ -1,4 +1,5 @@
 import { apiUrl } from "./config"
+import { posthogLog } from "./posthogLogs"
 
 export type ApiError = { error: string; issues?: unknown }
 /** What a failed request throws: `handle` and the upload paths attach these. */
@@ -6,6 +7,7 @@ export type HttpError = Error & { status?: number; body?: ApiError | null }
 
 async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
+    posthogLog.warn("api_request_failed", { status: res.status })
     let body: ApiError | null = null
     try {
       body = (await res.json()) as ApiError
@@ -49,13 +51,19 @@ export async function apiUpload<T>(
     xhr.open("POST", apiUrl(path))
     xhr.withCredentials = true
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && onProgress) onProgress((e.loaded / e.total) * 100)
+      if (e.lengthComputable && onProgress)
+        onProgress((e.loaded / e.total) * 100)
     }
     xhr.onload = () => {
       try {
         const parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {}
         if (xhr.status >= 200 && xhr.status < 300) resolve(parsed as T)
-        else reject(Object.assign(new Error(parsed?.error || "upload_failed"), { status: xhr.status }))
+        else
+          reject(
+            Object.assign(new Error(parsed?.error || "upload_failed"), {
+              status: xhr.status,
+            })
+          )
       } catch (e) {
         reject(e)
       }

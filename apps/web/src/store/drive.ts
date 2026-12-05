@@ -1,6 +1,8 @@
 import { create } from "zustand"
 import { apiGet, apiJson, apiUpload, type HttpError } from "@/lib/api"
 import { getSocket } from "@/lib/socket"
+import { posthog } from "@/lib/posthog"
+import { posthogLog } from "@/lib/posthogLogs"
 import type {
   Breadcrumb,
   FileItem,
@@ -17,7 +19,9 @@ const DEFAULT_CHUNK_SIZE = 25 * 1024 * 1024
 
 // Accepts a plain file list (flat upload) or entries carrying a relative
 // path (folder upload / folder drag-and-drop), and normalizes to entries.
-function normalizeUploadEntries(input: FileList | File[] | UploadEntry[]): UploadEntry[] {
+function normalizeUploadEntries(
+  input: FileList | File[] | UploadEntry[]
+): UploadEntry[] {
   const arr = Array.isArray(input) ? input : Array.from(input)
   return arr.map((x) => {
     if (x && typeof x === "object" && "file" in x && "relativePath" in x) {
@@ -64,7 +68,12 @@ async function uploadFileChunked(
   const init = await apiJson<{ uploadId: string; chunkSize: number }>(
     "/api/files/upload/init",
     "POST",
-    { ...target, name: file.name, size: file.size, mimeType: file.type || undefined }
+    {
+      ...target,
+      name: file.name,
+      size: file.size,
+      mimeType: file.type || undefined,
+    }
   )
   const chunkSize = init.chunkSize || DEFAULT_CHUNK_SIZE
   const total = Math.max(1, Math.ceil(file.size / chunkSize))
@@ -78,9 +87,13 @@ async function uploadFileChunked(
       form.append("chunkIndex", String(i))
       form.append("chunk", blob, `${i}`)
       const chunkStart = sent
-      await apiUpload(`/api/files/upload/${init.uploadId}/chunk`, form, (pct) => {
-        onProgress(chunkStart + (pct / 100) * (end - start))
-      })
+      await apiUpload(
+        `/api/files/upload/${init.uploadId}/chunk`,
+        form,
+        (pct) => {
+          onProgress(chunkStart + (pct / 100) * (end - start))
+        }
+      )
       sent += end - start
       onProgress(sent)
     }
@@ -228,7 +241,9 @@ type DriveState = {
   toggleHiddenItem: (type: "folder" | "file", id: string) => Promise<void>
   toggleStarred: (type: "folder" | "file", id: string) => Promise<void>
   trashItem: (type: "folder" | "file", id: string) => Promise<void>
-  trashItems: (items: { type: "folder" | "file"; id: string }[]) => Promise<void>
+  trashItems: (
+    items: { type: "folder" | "file"; id: string }[]
+  ) => Promise<void>
   restoreItem: (type: "folder" | "file", id: string) => Promise<void>
   deleteItem: (type: "folder" | "file", id: string) => Promise<void>
   removeShortcut: (shortcutId: string) => Promise<void>
@@ -253,7 +268,11 @@ type DriveState = {
     explicitTargetId?: string
   ) => Promise<void>
   replaceFile: (fileId: string, file: File) => Promise<void>
-  importUrl: (url: string, name?: string, explicitTargetId?: string) => Promise<void>
+  importUrl: (
+    url: string,
+    name?: string,
+    explicitTargetId?: string
+  ) => Promise<void>
 
   loadSpaces: () => Promise<void>
   loadPublicSpaces: () => Promise<void>
@@ -277,7 +296,11 @@ type DriveState = {
   ) => Promise<void>
   // What a member may do: the two settings, or the
   // coarser role the "ask to upload" flow speaks, an editor being yes to both.
-  addMember: (spaceId: string, email: string, can?: Partial<MemberCan>) => Promise<void>
+  addMember: (
+    spaceId: string,
+    email: string,
+    can?: Partial<MemberCan>
+  ) => Promise<void>
   updateMemberRole: (
     spaceId: string,
     userId: string,
@@ -365,7 +388,9 @@ export const useDrive = create<DriveState>((set, get) => ({
     try {
       const q = new URLSearchParams()
       if (get().showHidden) q.set("includeHidden", "1")
-      const data = await apiGet<ContentsResponse>(`/api/folders/${id}/contents?${q.toString()}`)
+      const data = await apiGet<ContentsResponse>(
+        `/api/folders/${id}/contents?${q.toString()}`
+      )
       set({
         folder: data.folder,
         folders: data.folders,
@@ -385,13 +410,21 @@ export const useDrive = create<DriveState>((set, get) => ({
   createFolder: async (name, color, thumbnail, explicitParentId) => {
     const parentId = explicitParentId ?? get().currentFolderId
     if (!parentId) return
-    const folder = await apiJson<Folder>("/api/folders", "POST", { name, parentId, color: color ?? null })
+    const folder = await apiJson<Folder>("/api/folders", "POST", {
+      name,
+      parentId,
+      color: color ?? null,
+    })
     if (thumbnail) {
       const form = new FormData()
       form.append("thumbnail", thumbnail)
       await apiUpload(`/api/folders/${folder.id}/thumbnail`, form)
     }
     await get().refresh()
+    posthog?.capture("folder_created", {
+      has_thumbnail: Boolean(thumbnail),
+      has_color: Boolean(color),
+    })
   },
   renameFolder: async (id, name) => {
     await apiJson(`/api/folders/${id}`, "PATCH", { name })
@@ -433,13 +466,23 @@ export const useDrive = create<DriveState>((set, get) => ({
     // Extraction runs server-side, so progress comes over the socket as
     // entries land — same relay as importUrl's "import:progress" above.
     const socket = getSocket()
-    const onProgress = (p: { clientId: string; extracted: number; total: number }) => {
+    const onProgress = (p: {
+      clientId: string
+      extracted: number
+      total: number
+    }) => {
       if (p.clientId !== uid) return
       const progress = p.total ? (p.extracted / p.total) * 100 : 0
       set({
         uploads: get().uploads.map((u) =>
           u.id === uid
-            ? { ...u, loaded: p.extracted, size: p.total, progress, indeterminate: false }
+            ? {
+                ...u,
+                loaded: p.extracted,
+                size: p.total,
+                progress,
+                indeterminate: false,
+              }
             : u
         ),
       })
@@ -447,45 +490,68 @@ export const useDrive = create<DriveState>((set, get) => ({
     socket.on("extract:progress", onProgress)
 
     try {
-      await apiJson(`/api/files/${id}/extract`, "POST", { folderId, clientId: uid })
+      await apiJson(`/api/files/${id}/extract`, "POST", {
+        folderId,
+        clientId: uid,
+      })
       set({
         uploads: get().uploads.map((u) =>
           u.id === uid
-            ? { ...u, progress: 100, loaded: u.size || u.loaded, done: true, indeterminate: false }
+            ? {
+                ...u,
+                progress: 100,
+                loaded: u.size || u.loaded,
+                done: true,
+                indeterminate: false,
+              }
             : u
         ),
       })
       await get().refresh()
+      posthog?.capture("archive_extracted")
     } catch (err) {
       const e = err as HttpError
       set({
         uploads: get().uploads.map((u) =>
-          u.id === uid ? { ...u, error: e?.body?.error || e?.message, done: true } : u
+          u.id === uid
+            ? { ...u, error: e?.body?.error || e?.message, done: true }
+            : u
         ),
       })
     } finally {
       socket.off("extract:progress", onProgress)
       // only this item, only after it's actually done — never clears a
       // still-in-progress neighbor in the tracker
-      setTimeout(() => set({ uploads: get().uploads.filter((u) => u.id !== uid) }), 5000)
+      setTimeout(
+        () => set({ uploads: get().uploads.filter((u) => u.id !== uid) }),
+        5000
+      )
     }
   },
   toggleHiddenItem: async (type, id) => {
     const list = type === "folder" ? get().folders : get().files
     const item = list.find((x) => x.id === id)
     if (!item) return
-    await apiJson(`/api/${type === "folder" ? "folders" : "files"}/${id}`, "PATCH", {
-      isHidden: !item.isHidden,
-    })
+    await apiJson(
+      `/api/${type === "folder" ? "folders" : "files"}/${id}`,
+      "PATCH",
+      {
+        isHidden: !item.isHidden,
+      }
+    )
     await get().refresh()
   },
   toggleStarred: async (type, id) => {
     const list = type === "folder" ? get().folders : get().files
     const item = list.find((x) => x.id === id)
     if (!item) return
-    await apiJson(`/api/${type === "folder" ? "folders" : "files"}/${id}`, "PATCH", {
-      isStarred: !item.isStarred,
-    })
+    await apiJson(
+      `/api/${type === "folder" ? "folders" : "files"}/${id}`,
+      "PATCH",
+      {
+        isStarred: !item.isStarred,
+      }
+    )
     await get().refresh()
   },
   trashItem: async (type, id) => {
@@ -500,18 +566,22 @@ export const useDrive = create<DriveState>((set, get) => ({
         { isTrashed: true }
       )
       await get().refresh()
+      posthog?.capture("items_trashed", {
+        item_count: 1,
+        item_type: type,
+        requires_approval: pending === "delete",
+      })
       const label = name ? `"${name}"` : type === "folder" ? "Folder" : "File"
       // In a shared synced folder where deleting has to be asked for, it
       // stays until the folder's owner agrees.
-      if (pending === "delete") return void toast.info(`${label} goes once the folder's owner agrees.`)
+      if (pending === "delete")
+        return void toast.info(`${label} goes once the folder's owner agrees.`)
       toast.action(`${label} moved to bin`, {
         label: "Undo",
         onClick: () => get().restoreItem(type, id),
       })
     } catch (e) {
-      toast.error(
-        e instanceof Error ? e.message : "Couldn't move to bin."
-      )
+      toast.error(e instanceof Error ? e.message : "Couldn't move to bin.")
       throw e
     }
   },
@@ -537,6 +607,10 @@ export const useDrive = create<DriveState>((set, get) => ({
     // One combined "Undo" toast for the whole batch, rather than firing one
     // toast per item — restores everything that made it into the bin.
     if (succeeded.length > 0) {
+      posthog?.capture("items_trashed", {
+        item_count: succeeded.length,
+        item_type: "mixed",
+      })
       toast.action(`${succeeded.length} items moved to bin`, {
         label: "Undo",
         onClick: () => {
@@ -560,6 +634,7 @@ export const useDrive = create<DriveState>((set, get) => ({
         { isTrashed: false }
       )
       await get().refresh()
+      posthog?.capture("item_restored", { item_type: type })
       toast.success("Restored.")
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't restore.")
@@ -573,6 +648,7 @@ export const useDrive = create<DriveState>((set, get) => ({
         "DELETE"
       )
       await get().refresh()
+      posthog?.capture("item_deleted", { item_type: type })
       toast.success(`${type === "folder" ? "Folder" : "File"} deleted.`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't delete.")
@@ -580,10 +656,14 @@ export const useDrive = create<DriveState>((set, get) => ({
     }
   },
   removeShortcut: async (shortcutId) => {
-    const { pending } = await apiJson<{ pending?: string }>(`/api/files/shortcuts/${shortcutId}`, "DELETE")
+    const { pending } = await apiJson<{ pending?: string }>(
+      `/api/files/shortcuts/${shortcutId}`,
+      "DELETE"
+    )
     await get().refresh()
     // In a space where deleting has to be asked for, it stays until then.
-    if (pending === "delete") toast.info("It goes once the space's owner agrees.")
+    if (pending === "delete")
+      toast.info("It goes once the space's owner agrees.")
   },
   addFileToSpace: async (fileId, targetFolderId) => {
     await apiJson(`/api/files/${fileId}/shortcut`, "POST", { targetFolderId })
@@ -598,8 +678,12 @@ export const useDrive = create<DriveState>((set, get) => ({
     const results = await Promise.allSettled(
       items.map((item) =>
         item.type === "file"
-          ? apiJson(`/api/files/${item.id}/shortcut`, "POST", { targetFolderId })
-          : apiJson(`/api/folders/${item.id}/mirror`, "POST", { targetFolderId })
+          ? apiJson(`/api/files/${item.id}/shortcut`, "POST", {
+              targetFolderId,
+            })
+          : apiJson(`/api/folders/${item.id}/mirror`, "POST", {
+              targetFolderId,
+            })
       )
     )
     const failed = results.filter((r) => r.status === "rejected").length
@@ -622,18 +706,25 @@ export const useDrive = create<DriveState>((set, get) => ({
     const results = await Promise.allSettled(
       items.map((item) =>
         item.type === "folder"
-          ? apiJson(`/api/folders/${item.id}`, "PATCH", { parentId: targetFolderId })
-          : apiJson(`/api/files/${item.id}`, "PATCH", { folderId: targetFolderId })
+          ? apiJson(`/api/folders/${item.id}`, "PATCH", {
+              parentId: targetFolderId,
+            })
+          : apiJson(`/api/files/${item.id}`, "PATCH", {
+              folderId: targetFolderId,
+            })
       )
     )
     const failed = results.filter((r) => r.status === "rejected").length
     get().clearSelection()
     await get().refresh()
+    const succeeded = items.length - failed
+    if (succeeded > 0)
+      posthog?.capture("items_moved", { item_count: succeeded })
     if (failed > 0) {
       toast.error(
         items.length === 1
           ? "Couldn't move item."
-          : `Moved ${items.length - failed} of ${items.length} — ${failed} failed.`
+          : `Moved ${succeeded} of ${items.length} — ${failed} failed.`
       )
     } else if (items.length > 1) {
       toast.success(`Moved ${items.length} items.`)
@@ -666,6 +757,8 @@ export const useDrive = create<DriveState>((set, get) => ({
     if (!rootFolderId) return
     const list = normalizeUploadEntries(files)
     const resolveFolder = makeFolderResolver(rootFolderId)
+    let completedCount = 0
+    let completedBytes = 0
 
     for (const { file, relativePath } of list) {
       const uid = crypto.randomUUID()
@@ -692,21 +785,26 @@ export const useDrive = create<DriveState>((set, get) => ({
         const dirIdx = relativePath.lastIndexOf("/")
         const dirPath = dirIdx === -1 ? "" : relativePath.slice(0, dirIdx)
         const folderId = await resolveFolder(dirPath)
-        await uploadFileChunked(file, (loaded) => {
-          const now = performance.now()
-          samples.push({ t: now, loaded })
-          while (samples.length > 2 && now - samples[0].t > 2000) samples.shift()
-          const first = samples[0]
-          const last = samples[samples.length - 1]
-          const dt = (last.t - first.t) / 1000
-          const speed = dt > 0 ? (last.loaded - first.loaded) / dt : 0
-          const progress = file.size > 0 ? (loaded / file.size) * 100 : 100
-          set({
-            uploads: get().uploads.map((u) =>
-              u.id === uid ? { ...u, loaded, progress, speed } : u
-            ),
-          })
-        }, { folderId })
+        await uploadFileChunked(
+          file,
+          (loaded) => {
+            const now = performance.now()
+            samples.push({ t: now, loaded })
+            while (samples.length > 2 && now - samples[0].t > 2000)
+              samples.shift()
+            const first = samples[0]
+            const last = samples[samples.length - 1]
+            const dt = (last.t - first.t) / 1000
+            const speed = dt > 0 ? (last.loaded - first.loaded) / dt : 0
+            const progress = file.size > 0 ? (loaded / file.size) * 100 : 100
+            set({
+              uploads: get().uploads.map((u) =>
+                u.id === uid ? { ...u, loaded, progress, speed } : u
+              ),
+            })
+          },
+          { folderId }
+        )
         set({
           uploads: get().uploads.map((u) =>
             u.id === uid
@@ -714,6 +812,8 @@ export const useDrive = create<DriveState>((set, get) => ({
               : u
           ),
         })
+        completedCount += 1
+        completedBytes += file.size
       } catch (e) {
         const error = e instanceof Error ? e.message : "failed"
         set({
@@ -723,9 +823,22 @@ export const useDrive = create<DriveState>((set, get) => ({
         })
       }
       // clear this item 5s after it finishes, independent of the rest of the queue
-      setTimeout(() => set({ uploads: get().uploads.filter((u) => u.id !== uid) }), 5000)
+      setTimeout(
+        () => set({ uploads: get().uploads.filter((u) => u.id !== uid) }),
+        5000
+      )
     }
     await get().refresh()
+    if (completedCount > 0) {
+      posthog?.capture("files_uploaded", {
+        file_count: completedCount,
+        total_bytes: completedBytes,
+      })
+      posthogLog.info("upload_batch_completed", {
+        file_count: completedCount,
+        total_bytes: completedBytes,
+      })
+    }
     void useMe.getState().loadQuota()
   },
 
@@ -738,17 +851,28 @@ export const useDrive = create<DriveState>((set, get) => ({
     set({
       uploads: [
         ...get().uploads,
-        { id: uid, name: file.name, size: file.size, loaded: 0, progress: 0, speed: 0, done: false },
+        {
+          id: uid,
+          name: file.name,
+          size: file.size,
+          loaded: 0,
+          progress: 0,
+          speed: 0,
+          done: false,
+        },
       ],
     })
-    const samples: { t: number; loaded: number }[] = [{ t: performance.now(), loaded: 0 }]
+    const samples: { t: number; loaded: number }[] = [
+      { t: performance.now(), loaded: 0 },
+    ]
     try {
       await uploadFileChunked(
         file,
         (loaded) => {
           const now = performance.now()
           samples.push({ t: now, loaded })
-          while (samples.length > 2 && now - samples[0].t > 2000) samples.shift()
+          while (samples.length > 2 && now - samples[0].t > 2000)
+            samples.shift()
           const first = samples[0]
           const last = samples[samples.length - 1]
           const dt = (last.t - first.t) / 1000
@@ -764,7 +888,9 @@ export const useDrive = create<DriveState>((set, get) => ({
       )
       set({
         uploads: get().uploads.map((u) =>
-          u.id === uid ? { ...u, loaded: file.size, progress: 100, speed: 0, done: true } : u
+          u.id === uid
+            ? { ...u, loaded: file.size, progress: 100, speed: 0, done: true }
+            : u
         ),
       })
     } catch (e) {
@@ -776,9 +902,13 @@ export const useDrive = create<DriveState>((set, get) => ({
       })
       throw e
     } finally {
-      setTimeout(() => set({ uploads: get().uploads.filter((u) => u.id !== uid) }), 5000)
+      setTimeout(
+        () => set({ uploads: get().uploads.filter((u) => u.id !== uid) }),
+        5000
+      )
     }
     await get().refresh()
+    posthog?.capture("file_version_replaced", { file_size: file.size })
     void useMe.getState().loadQuota()
   },
 
@@ -806,7 +936,9 @@ export const useDrive = create<DriveState>((set, get) => ({
     // instead of XHR's upload.onprogress — same rolling-window speed calc
     // as uploadFileChunked above, just fed by "import:progress" events.
     const socket = getSocket()
-    const samples: { t: number; loaded: number }[] = [{ t: performance.now(), loaded: 0 }]
+    const samples: { t: number; loaded: number }[] = [
+      { t: performance.now(), loaded: 0 },
+    ]
     const onProgress = (p: {
       clientId: string
       received: number
@@ -845,15 +977,24 @@ export const useDrive = create<DriveState>((set, get) => ({
 
     // The POST only returns 202 — the real outcome arrives as "import:done"
     // once the server finishes, which can be well past any HTTP timeout.
-    let onDone: (p: { clientId: string; error?: string; file?: { name: string } }) => void
-    const finished = new Promise<{ file: { name: string } }>((resolve, reject) => {
-      onDone = (p) => {
-        if (p.clientId !== uid) return
-        if (p.file) resolve({ file: p.file })
-        else reject(Object.assign(new Error(p.error), { body: { error: p.error } }))
+    let onDone: (p: {
+      clientId: string
+      error?: string
+      file?: { name: string }
+    }) => void
+    const finished = new Promise<{ file: { name: string } }>(
+      (resolve, reject) => {
+        onDone = (p) => {
+          if (p.clientId !== uid) return
+          if (p.file) resolve({ file: p.file })
+          else
+            reject(
+              Object.assign(new Error(p.error), { body: { error: p.error } })
+            )
+        }
+        socket.on("import:done", onDone)
       }
-      socket.on("import:done", onDone)
-    })
+    )
     // Offline past the recovery window → "import:done" is gone for good. The
     // file may still land, so refresh and stop spinning instead of hanging.
     const onReconnect = () => {
@@ -887,19 +1028,34 @@ export const useDrive = create<DriveState>((set, get) => ({
         ),
       })
       await get().refresh()
+      posthog?.capture("url_import_completed", {
+        file_size: res.file
+          ? (get().uploads.find((u) => u.id === uid)?.size ?? 0)
+          : 0,
+      })
       void useMe.getState().loadQuota()
     } catch (err) {
       const e = err as HttpError
       set({
         uploads: get().uploads.map((u) =>
-          u.id === uid ? { ...u, error: e?.body?.error || e?.message, done: true, speed: 0 } : u
+          u.id === uid
+            ? {
+                ...u,
+                error: e?.body?.error || e?.message,
+                done: true,
+                speed: 0,
+              }
+            : u
         ),
       })
     } finally {
       socket.off("import:progress", onProgress)
       socket.off("import:done", onDone!)
       socket.off("connect", onReconnect)
-      setTimeout(() => set({ uploads: get().uploads.filter((u) => u.id !== uid) }), 5000)
+      setTimeout(
+        () => set({ uploads: get().uploads.filter((u) => u.id !== uid) }),
+        5000
+      )
     }
   },
 
@@ -920,6 +1076,11 @@ export const useDrive = create<DriveState>((set, get) => ({
         icon: opts?.icon ?? null,
       })
       await get().loadSpaces()
+      posthog?.capture("space_created", {
+        has_color: Boolean(opts?.color),
+        has_logo: Boolean(opts?.logoKey),
+        has_icon: Boolean(opts?.icon),
+      })
       toast.success(`Space "${name}" created.`)
       return s
     } catch (e) {
@@ -965,6 +1126,7 @@ export const useDrive = create<DriveState>((set, get) => ({
     try {
       await apiJson(`/api/spaces/${spaceId}/join`, "POST")
       await Promise.all([get().loadSpaces(), get().loadPublicSpaces()])
+      posthog?.capture("space_joined")
       toast.success("Joined space.")
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't join space.")
@@ -1001,7 +1163,10 @@ export const useDrive = create<DriveState>((set, get) => ({
     }
   },
   denyEditorRequest: async (spaceId, userId) => {
-    await apiJson(`/api/spaces/${spaceId}/members/${userId}/deny-editor`, "POST")
+    await apiJson(
+      `/api/spaces/${spaceId}/members/${userId}/deny-editor`,
+      "POST"
+    )
     await get().loadSpaces()
   },
 }))

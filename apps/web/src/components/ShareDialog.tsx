@@ -15,14 +15,23 @@ import {
 } from "@phosphor-icons/react"
 import { apiGet, apiJson } from "@/lib/api"
 import { WEB_ORIGIN } from "@/lib/config"
+import { posthog } from "@/lib/posthog"
 import { relativeTime } from "@/lib/format"
 import { cn } from "@workspace/ui/lib/utils"
-import { Avatar, AvatarFallback, AvatarImage } from "@workspace/ui/components/avatar"
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "@workspace/ui/components/avatar"
 import { Badge } from "@workspace/ui/components/badge"
 import { Button } from "@workspace/ui/components/button"
 import { Input } from "@workspace/ui/components/input"
 import { PopConfirm } from "@workspace/ui/components/popconfirm"
-import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/components/popover"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@workspace/ui/components/popover"
 import { Modal } from "@/components/Modal"
 import { DateTimePicker } from "@/components/DateTimePicker"
 import { HoverName } from "@/components/HoverName"
@@ -42,7 +51,12 @@ type Props = {
   parentId?: string | null
 }
 
-type Member = MemberCan & { id: string; name: string; email: string; avatarUrl?: string | null }
+type Member = MemberCan & {
+  id: string
+  name: string
+  email: string
+  avatarUrl?: string | null
+}
 
 // What the API says when it won't share a folder (apps/api routes/sync.ts).
 const SHARE_ERRORS: Record<string, string> = {
@@ -58,7 +72,10 @@ function SyncMembers({ folderId }: { folderId: string }) {
   const [members, setMembers] = useState<Member[]>([])
   const [requests, setRequests] = useState<MemberRequest[]>([])
   const [email, setEmail] = useState("")
-  const [can, setCan] = useState<MemberCan>({ canUpload: "YES", canDelete: "YES" })
+  const [can, setCan] = useState<MemberCan>({
+    canUpload: "YES",
+    canDelete: "YES",
+  })
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const folder = `/api/sync/folders/${folderId}`
@@ -90,7 +107,10 @@ function SyncMembers({ folderId }: { folderId: string }) {
       setEmail("")
       await load()
     } catch (err) {
-      setError(SHARE_ERRORS[(err as Error).message] ?? "Couldn't share the folder. Try again.")
+      setError(
+        SHARE_ERRORS[(err as Error).message] ??
+          "Couldn't share the folder. Try again."
+      )
     } finally {
       setBusy(false)
     }
@@ -99,9 +119,10 @@ function SyncMembers({ folderId }: { folderId: string }) {
   return (
     <div className="border-b p-4">
       <div className="text-sm font-semibold">Sync with people</div>
-      <p className="text-muted-foreground mt-0.5 mb-3 text-xs">
-        They keep this folder on their own computers. What each may change in it is up to you:
-        "Ask me first" holds what they add, or want deleted, until you agree.
+      <p className="mt-0.5 mb-3 text-xs text-muted-foreground">
+        They keep this folder on their own computers. What each may change in it
+        is up to you: "Ask me first" holds what they add, or want deleted, until
+        you agree.
       </p>
       <form onSubmit={add} className="flex flex-wrap gap-2">
         <Input
@@ -121,15 +142,26 @@ function SyncMembers({ folderId }: { folderId: string }) {
         <Button type="submit" disabled={busy}>
           Share
         </Button>
-        <CanSelects className="basis-full" value={can} onChange={(patch) => setCan({ ...can, ...patch })} />
+        <CanSelects
+          className="basis-full"
+          value={can}
+          onChange={(patch) => setCan({ ...can, ...patch })}
+        />
       </form>
-      <p id="sync-share-error" role="alert" className="text-destructive mt-1.5 text-xs empty:hidden">
+      <p
+        id="sync-share-error"
+        role="alert"
+        className="mt-1.5 text-xs text-destructive empty:hidden"
+      >
         {error}
       </p>
       {members.length > 0 && (
         <ul className="mt-1 flex flex-col">
           {members.map((m) => (
-            <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2 last:border-b-0 last:pb-0">
+            <li
+              key={m.id}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2 last:border-b-0 last:pb-0"
+            >
               <Avatar className="h-7 w-7 border">
                 {m.avatarUrl && <AvatarImage src={m.avatarUrl} alt="" />}
                 <AvatarFallback className="text-xs font-semibold uppercase">
@@ -138,14 +170,18 @@ function SyncMembers({ folderId }: { folderId: string }) {
               </Avatar>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium">{m.name}</div>
-                <div className="text-muted-foreground truncate text-xs">{m.email}</div>
+                <div className="truncate text-xs text-muted-foreground">
+                  {m.email}
+                </div>
               </div>
               <PopConfirm
                 title={`Stop sharing with ${m.name}?`}
                 description="Their computers keep their copies, which stop syncing."
                 confirmLabel="Stop sharing"
                 destructive
-                onConfirm={() => apiJson(`${base}/${m.id}`, "DELETE").then(load)}
+                onConfirm={() =>
+                  apiJson(`${base}/${m.id}`, "DELETE").then(load)
+                }
                 trigger={
                   <Button
                     variant="ghost"
@@ -158,7 +194,11 @@ function SyncMembers({ folderId }: { folderId: string }) {
                   </Button>
                 }
               />
-              <CanSelects className="basis-full pl-10" value={m} onChange={(patch) => change(m, patch)} />
+              <CanSelects
+                className="basis-full pl-10"
+                value={m}
+                onChange={(patch) => change(m, patch)}
+              />
             </li>
           ))}
         </ul>
@@ -181,7 +221,8 @@ const EXPIRY: [Expiry, string][] = [
   ["custom", "Pick…"],
 ]
 
-const isExpired = (s: Share) => !!s.expiresAt && new Date(s.expiresAt) < new Date()
+const isExpired = (s: Share) =>
+  !!s.expiresAt && new Date(s.expiresAt) < new Date()
 const urlOf = (s: { token: string }) => `${WEB_ORIGIN}/s/${s.token}`
 
 // "Expires in 5h", "Expires in 3d", or that it doesn't.
@@ -206,7 +247,11 @@ function Segmented<T extends string>({
   onChange: (v: T) => void
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="bg-muted flex w-fit flex-wrap gap-0.5 rounded-lg p-0.5">
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="flex w-fit flex-wrap gap-0.5 rounded-lg bg-muted p-0.5"
+    >
       {options.map(([v, text]) => (
         <button
           key={v}
@@ -216,7 +261,9 @@ function Segmented<T extends string>({
           onClick={() => onChange(v)}
           className={cn(
             "rounded-md px-2.5 py-1 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
-            value === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+            value === v
+              ? "bg-card text-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
           )}
         >
           {text}
@@ -226,8 +273,17 @@ function Segmented<T extends string>({
   )
 }
 
-export function ShareDialog({ open, onClose, resourceType, resourceId, resourceName, parentId }: Props) {
-  const synced = useAuth((s) => !!s.user && !!parentId && s.user.syncRootFolderId === parentId)
+export function ShareDialog({
+  open,
+  onClose,
+  resourceType,
+  resourceId,
+  resourceName,
+  parentId,
+}: Props) {
+  const synced = useAuth(
+    (s) => !!s.user && !!parentId && s.user.syncRootFolderId === parentId
+  )
   const [shares, setShares] = useState<Share[]>([])
   const [permission, setPermission] = useState<"VIEW" | "EDIT">("VIEW")
   const [password, setPassword] = useState("")
@@ -273,20 +329,35 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
           : new Date(Date.now() + Number(expiry) * 86400000)
     setLoading(true)
     try {
-      const s = await apiJson<{ id: string; token: string }>("/api/shares", "POST", {
-        resourceType,
-        resourceId,
-        permission,
-        password: password || undefined,
-        expiresAt: until ? until.toISOString() : undefined,
-        includeSubfolders: resourceType === "FOLDER" && reach === "all",
-      })
+      const s = await apiJson<{ id: string; token: string }>(
+        "/api/shares",
+        "POST",
+        {
+          resourceType,
+          resourceId,
+          permission,
+          password: password || undefined,
+          expiresAt: until ? until.toISOString() : undefined,
+          includeSubfolders: resourceType === "FOLDER" && reach === "all",
+        }
+      )
       setPassword("")
       setExpiry("never")
       setExpiresAt("")
       await load()
+      posthog?.capture("share_link_created", {
+        resource_type: resourceType.toLowerCase(),
+        permission: permission.toLowerCase(),
+        has_password: Boolean(password),
+        expiry: expiry === "custom" ? "custom" : expiry,
+        includes_subfolders: resourceType === "FOLDER" && reach === "all",
+      })
       // A link is made to be sent: it's on the clipboard already.
-      toast.success((await copy(s.id, urlOf(s))) ? "Link created and copied." : "Link created.")
+      toast.success(
+        (await copy(s.id, urlOf(s)))
+          ? "Link created and copied."
+          : "Link created."
+      )
     } catch {
       toast.error("Couldn't create the link.")
     } finally {
@@ -302,7 +373,9 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
   const live = shares.filter((s) => !isExpired(s))
   // Working links first, newest first; expired ones after, until they're revoked.
   const sorted = [...shares].sort(
-    (a, b) => Number(isExpired(a)) - Number(isExpired(b)) || b.createdAt.localeCompare(a.createdAt)
+    (a, b) =>
+      Number(isExpired(a)) - Number(isExpired(b)) ||
+      b.createdAt.localeCompare(a.createdAt)
   )
 
   return (
@@ -321,14 +394,16 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
         <div
           key={live.length > 0 ? "open" : "closed"}
           className={cn(
-            "animate-in fade-in-0 flex items-center gap-3 rounded-2xl border p-3 duration-300 motion-reduce:animate-none",
+            "flex animate-in items-center gap-3 rounded-2xl border p-3 duration-300 fade-in-0 motion-reduce:animate-none",
             live.length > 0 ? "border-primary/30 bg-primary/5" : "bg-muted/30"
           )}
         >
           <div
             className={cn(
               "grid size-10 shrink-0 place-items-center rounded-xl",
-              live.length > 0 ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+              live.length > 0
+                ? "bg-primary/15 text-primary"
+                : "bg-muted text-muted-foreground"
             )}
           >
             {live.length > 0 ? (
@@ -339,9 +414,11 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
           </div>
           <div className="min-w-0">
             <div className="text-sm font-medium">
-              {live.length > 0 ? "Open to anyone with the link" : "No links yet"}
+              {live.length > 0
+                ? "Open to anyone with the link"
+                : "No links yet"}
             </div>
-            <div className="text-muted-foreground text-xs">
+            <div className="text-xs text-muted-foreground">
               {live.length > 0
                 ? `${live.length} working link${live.length === 1 ? "" : "s"}. Whoever has one can open it without signing in.`
                 : "Make one below, and whoever you send it to can open it without signing in."}
@@ -354,7 +431,7 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
           <div className="grid grid-cols-[4.5rem_1fr] items-center gap-x-3 gap-y-2.5">
             {resourceType === "FOLDER" && (
               <>
-                <span className="text-muted-foreground text-xs">Includes</span>
+                <span className="text-xs text-muted-foreground">Includes</span>
                 <Segmented
                   label="Includes"
                   value={reach}
@@ -366,7 +443,7 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
                 />
                 <span
                   key={reach}
-                  className="text-muted-foreground animate-in fade-in-0 col-start-2 -mt-1 text-[11px] duration-200"
+                  className="col-start-2 -mt-1 animate-in text-[11px] text-muted-foreground duration-200 fade-in-0"
                 >
                   {reach === "all"
                     ? "Opens every folder inside it too, as they are now and whatever goes in them later."
@@ -374,7 +451,7 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
                 </span>
               </>
             )}
-            <span className="text-muted-foreground text-xs">Access</span>
+            <span className="text-xs text-muted-foreground">Access</span>
             <Segmented
               label="Access"
               value={permission}
@@ -384,18 +461,27 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
                 ["EDIT", "Edit (download)"],
               ]}
             />
-            <span className="text-muted-foreground text-xs">Expires</span>
-            <Segmented label="Expires" value={expiry} onChange={setExpiry} options={EXPIRY} />
+            <span className="text-xs text-muted-foreground">Expires</span>
+            <Segmented
+              label="Expires"
+              value={expiry}
+              onChange={setExpiry}
+              options={EXPIRY}
+            />
             {expiry === "custom" && (
-              <div className="animate-in fade-in-0 slide-in-from-top-1 col-start-2 duration-150 motion-reduce:animate-none">
-                <DateTimePicker value={expiresAt} onChange={setExpiresAt} className="w-full" />
+              <div className="col-start-2 animate-in duration-150 fade-in-0 slide-in-from-top-1 motion-reduce:animate-none">
+                <DateTimePicker
+                  value={expiresAt}
+                  onChange={setExpiresAt}
+                  className="w-full"
+                />
               </div>
             )}
-            <span className="text-muted-foreground text-xs">Password</span>
+            <span className="text-xs text-muted-foreground">Password</span>
             <div className="relative">
               <KeyIcon
                 size={14}
-                className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
               />
               <Input
                 type="password"
@@ -408,10 +494,16 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
               />
             </div>
             {shortPassword && (
-              <span className="text-destructive col-start-2 -mt-1 text-xs">At least 4 characters.</span>
+              <span className="col-start-2 -mt-1 text-xs text-destructive">
+                At least 4 characters.
+              </span>
             )}
           </div>
-          <Button onClick={createLink} disabled={loading || shortPassword} className="w-full">
+          <Button
+            onClick={createLink}
+            disabled={loading || shortPassword}
+            className="w-full"
+          >
             <LinkSimpleIcon size={16} />
             {loading ? "Creating…" : "Create link"}
           </Button>
@@ -419,7 +511,7 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
 
         {sorted.length > 0 && (
           <div className="space-y-2">
-            <div className="text-muted-foreground px-1 text-[10px] font-medium tracking-wide uppercase">
+            <div className="px-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
               Links · {sorted.length}
             </div>
             <ul className="space-y-2">
@@ -430,7 +522,7 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
                   <li
                     key={s.id}
                     className={cn(
-                      "animate-in fade-in-0 slide-in-from-top-1 rounded-xl border p-2.5 duration-200 motion-reduce:animate-none",
+                      "animate-in rounded-xl border p-2.5 duration-200 fade-in-0 slide-in-from-top-1 motion-reduce:animate-none",
                       expired && "opacity-60"
                     )}
                   >
@@ -448,23 +540,44 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
                         aria-label="Copy link"
                         onClick={() =>
                           copy(s.id, url).then(
-                            (ok) => ok || toast.error("Couldn't copy. Select the link and copy it.")
+                            (ok) =>
+                              ok ||
+                              toast.error(
+                                "Couldn't copy. Select the link and copy it."
+                              )
                           )
                         }
                       >
                         {copied === s.id ? (
-                          <CheckIcon size={14} className="text-success animate-in zoom-in-50 duration-200" />
+                          <CheckIcon
+                            size={14}
+                            className="animate-in text-success duration-200 zoom-in-50"
+                          />
                         ) : (
                           <CopyIcon size={14} />
                         )}
                       </Button>
                       <Popover>
-                        <PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Show QR code" />}>
+                        <PopoverTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label="Show QR code"
+                            />
+                          }
+                        >
                           <QrCodeIcon size={14} />
                         </PopoverTrigger>
                         <PopoverContent align="end" className="w-auto p-3">
-                          <QrCode value={url} label="QR code of the share link" className="size-40 rounded-lg" />
-                          <div className="text-muted-foreground mt-2 text-center text-xs">Scan to open it on a phone</div>
+                          <QrCode
+                            value={url}
+                            label="QR code of the share link"
+                            className="size-40 rounded-lg"
+                          />
+                          <div className="mt-2 text-center text-xs text-muted-foreground">
+                            Scan to open it on a phone
+                          </div>
                         </PopoverContent>
                       </Popover>
                       <Button
@@ -472,7 +585,9 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
                         size="icon-sm"
                         aria-label="Open link"
                         nativeButton={false}
-                        render={<a href={url} target="_blank" rel="noreferrer" />}
+                        render={
+                          <a href={url} target="_blank" rel="noreferrer" />
+                        }
                       >
                         <ArrowSquareOutIcon size={14} />
                       </Button>
@@ -495,9 +610,15 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
                       />
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <Badge variant="muted">{s.permission === "EDIT" ? "Edit" : "View"}</Badge>
+                      <Badge variant="muted">
+                        {s.permission === "EDIT" ? "Edit" : "View"}
+                      </Badge>
                       {s.resourceType === "FOLDER" && (
-                        <Badge variant="muted">{s.includeSubfolders ? "With subfolders" : "Folder only"}</Badge>
+                        <Badge variant="muted">
+                          {s.includeSubfolders
+                            ? "With subfolders"
+                            : "Folder only"}
+                        </Badge>
                       )}
                       {s.hasPassword && (
                         <Badge variant="muted">
@@ -505,9 +626,10 @@ export function ShareDialog({ open, onClose, resourceType, resourceId, resourceN
                         </Badge>
                       )}
                       <Badge variant={expired ? "destructive" : "muted"}>
-                        <HourglassMediumIcon size={10} /> {expiryText(s.expiresAt)}
+                        <HourglassMediumIcon size={10} />{" "}
+                        {expiryText(s.expiresAt)}
                       </Badge>
-                      <span className="text-muted-foreground ml-auto text-[11px]">
+                      <span className="ml-auto text-[11px] text-muted-foreground">
                         Created {relativeTime(s.createdAt)}
                       </span>
                     </div>
