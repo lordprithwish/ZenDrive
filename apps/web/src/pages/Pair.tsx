@@ -4,6 +4,7 @@ import { CopyIcon } from "@phosphor-icons/react"
 import { Button } from "@workspace/ui/components/button"
 import { Input } from "@workspace/ui/components/input"
 import { apiJson } from "@/lib/api"
+import { posthog } from "@/lib/posthog"
 import { useAuth } from "@/store/auth"
 import { toast } from "@/store/toast"
 
@@ -38,9 +39,14 @@ export function PairPage() {
     setBusy(true)
     setErr(null)
     try {
-      const { code } = await apiJson<{ code: string }>("/api/devices/pair-code", "POST", {
-        name: appName,
-      })
+      const { code } = await apiJson<{ code: string }>(
+        "/api/devices/pair-code",
+        "POST",
+        {
+          name: appName,
+        }
+      )
+      posthog?.capture("device_pairing_authorized")
       window.location.href = `http://127.0.0.1:${port}/callback?${new URLSearchParams({ code, state })}`
     } catch (e) {
       setErr(failMessage(e))
@@ -57,6 +63,7 @@ export function PairPage() {
         name: name.trim() || "Device",
       })
       setToken(d.token)
+      posthog?.capture("device_token_created")
     } catch (e) {
       setErr(failMessage(e))
     } finally {
@@ -65,8 +72,8 @@ export function PairPage() {
   }
 
   return (
-    <div className="bg-background grid min-h-svh place-items-center p-4">
-      <div className="bg-card w-full max-w-sm rounded-2xl border p-6 shadow-xl">
+    <div className="grid min-h-svh place-items-center bg-background p-4">
+      <div className="w-full max-w-sm rounded-2xl border bg-card p-6 shadow-xl">
         <div className="flex items-center gap-2">
           <img src="/DarkDrive.png" alt="" className="h-8 w-8 rounded-md" />
           <span className="font-semibold tracking-tight">DarkDrive</span>
@@ -75,37 +82,47 @@ export function PairPage() {
         {desktop ? (
           <>
             <h1 className="mt-5 text-lg font-semibold">Sign in to DarkDrive</h1>
-            <p className="text-muted-foreground mt-1 text-sm">
-              Let the DarkDrive app on <b className="text-foreground">{appName}</b> sync the
-              files of <b className="text-foreground">{email}</b>?
+            <p className="mt-1 text-sm text-muted-foreground">
+              Let the DarkDrive app on{" "}
+              <b className="text-foreground">{appName}</b> sync the files of{" "}
+              <b className="text-foreground">{email}</b>?
             </p>
-            <Button className="mt-4 w-full" onClick={allow} disabled={busy} autoFocus>
+            <Button
+              className="mt-4 w-full"
+              onClick={allow}
+              disabled={busy}
+              autoFocus
+            >
               {busy ? "Allowing…" : "Allow"}
             </Button>
           </>
         ) : (
           <>
             <h1 className="mt-5 text-lg font-semibold">Pair a device</h1>
-            <p className="text-muted-foreground mt-1 text-sm">
-              Signed in as {email}. Name the device, then paste the token into the
-              DarkDrive app or sync client.
+            <p className="mt-1 text-sm text-muted-foreground">
+              Signed in as {email}. Name the device, then paste the token into
+              the DarkDrive app or sync client.
             </p>
             {token ? (
               <div className="mt-4 space-y-2">
-                <code className="bg-muted block rounded-md p-3 font-mono text-xs break-all select-all">
+                <code className="block rounded-md bg-muted p-3 font-mono text-xs break-all select-all">
                   {token}
                 </code>
                 <Button
                   variant="outline"
                   className="w-full"
                   onClick={() =>
-                    void navigator.clipboard?.writeText(token).then(() => toast.success("Copied."))
+                    void navigator.clipboard
+                      ?.writeText(token)
+                      .then(() => toast.success("Copied."))
                   }
                 >
                   <CopyIcon size={14} />
                   Copy token
                 </Button>
-                <p className="text-xs text-amber-500">Shown once — copy it now.</p>
+                <p className="text-xs text-amber-500">
+                  Shown once — copy it now.
+                </p>
               </div>
             ) : (
               <form onSubmit={create}>
@@ -124,7 +141,7 @@ export function PairPage() {
             )}
           </>
         )}
-        {err && <p className="text-destructive mt-2 text-xs">{err}</p>}
+        {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
       </div>
     </div>
   )
